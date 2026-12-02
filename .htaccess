@@ -1,0 +1,7 @@
+# Keep internal project files off the public site (docs, requirements, template references, archives).
+# The dashboard build will be served from this domain once the app exists.
+Options -Indexes
+RedirectMatch 404 ^/(docs|downloads|app|\.git)(/|$)
+<FilesMatch "\.(md|docx|pdf|zip|webm|json|ts|tsx|lock)$">
+  Require all denied
+</FilesMatch>
