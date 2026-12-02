@@ -5,12 +5,12 @@ import { useApp, useData, useAction } from '../state/app';
 import { listRefills, suggestRefill, createRefill, issueRefill, startRefill, recordLoading, completeRefill, cancelRefill, refillBalanced, refillerStock, listMachines, machineScope, all, can, L, me } from '../data/api';
 import type { RefillTask, RefillItem, RefillStatus } from '../data/types';
 import { PageHeader, Tabs, FilterBar, Card, Kpi, useGo, useQueryState, Link } from '../components/layout';
-import { Button, Status, Pill, Empty, Segmented, Avatar, Checkbox, KV, Switch, Thumb, label, Sim } from '../components/ui';
+import { Button, Status, Pill, Empty, Segmented, Avatar, Checkbox, KV, Switch, Thumb, label } from "../components/ui";
 import { SearchInput, Combobox, Field, Input, Select, DateRangePicker, presetRange, type RangeState } from '../components/forms';
 import { Modal, Drawer } from '../components/overlays';
 import { DataTable, type Col } from '../components/table';
 import { gsap, E, t, flash, shake, fadeRows, flipCapture, flipPlay, reduced } from '../motion';
-import { dateTime, date, time, num, dayMonth, ago } from '../lib/format';
+import { dateTime, date, time, num, dayMonth, ago, plural } from '../lib/format';
 
 const COLS: RefillStatus[] = ['planned', 'issued', 'in_progress', 'completed'];
 const NEXT: Partial<Record<RefillStatus, RefillStatus>> = { planned: 'issued', issued: 'in_progress', in_progress: 'completed' };
@@ -40,7 +40,7 @@ export function RefillTasks() {
     { key: 'type', label: 'Type', render: x => <Pill tone={x.type === 'urgent' ? 'bad' : 'plain'}>{label(x.type)}</Pill>, sort: x => x.type },
     { key: 'status', label: 'Status', render: x => <Status s={x.status} />, sort: x => x.status },
     { key: 'when', label: 'Scheduled', render: x => dateTime(x.scheduled_for), sort: x => x.scheduled_for },
-    { key: 'items', label: 'Items', render: x => `${x.items.length} slots · ${sum(x, 'planned_qty')} units`, num: true, hideMobile: true },
+    { key: 'items', label: 'Items', render: x => `${plural(x.items.length, 'slots')} · ${plural(sum(x, 'planned_qty'), 'units')}`, num: true, hideMobile: true },
     { key: 'wh', label: 'Warehouse', render: x => L.warehouse(x.warehouse_id).code, hidden: true },
   ];
   const canCreate = can('refill.create');
@@ -157,7 +157,7 @@ export function TaskDrawer({ task, onClose, readOnly }: { task: RefillTask | nul
   const allBal = x.items.every(it => bal(it) === 0);
   const fill = () => setRows(Object.fromEntries(x.items.map(it => [it.id, { loaded_qty: Math.min(val(it, 'issued_qty'), L.slot(it.machine_slot_id).capacity - L.slot(it.machine_slot_id).quantity_on_hand + 0), returned_qty: Math.max(0, val(it, 'issued_qty') - (L.slot(it.machine_slot_id).capacity - L.slot(it.machine_slot_id).quantity_on_hand)), damaged_qty: 0, missing_qty: 0 }])));
   const saveLoading = () => run(() => recordLoading(x.id, Object.fromEntries(x.items.map(it => [it.id, { loaded_qty: val(it, 'loaded_qty'), returned_qty: val(it, 'returned_qty'), damaged_qty: val(it, 'damaged_qty'), missing_qty: val(it, 'missing_qty') }]))), 'Loading recorded');
-  const complete = async (e: React.MouseEvent) => { if (!allBal) { shake(e.currentTarget); return; } setBusy(true); await saveLoading(); await run(() => completeRefill(x.id), `${x.task_no} completed — ${num(x.items.reduce((a, it) => a + val(it, 'loaded_qty'), 0))} units loaded`); setBusy(false); };
+  const complete = async (e: React.MouseEvent) => { if (!allBal) { shake(e.currentTarget); return; } setBusy(true); await saveLoading(); await run(() => completeRefill(x.id), `${x.task_no} completed — ${plural(x.items.reduce((a, it) => a + val(it, 'loaded_qty'), 0), 'units')} loaded`); setBusy(false); };
   const cancel = async () => { const reason = await confirm({ title: `Cancel ${x.task_no}?`, text: x.status === 'issued' ? 'Issued stock stays with the refiller until returned.' : undefined, danger: true, confirmLabel: 'Cancel task', reason: { label: 'Reason', required: true } }); if (reason) run(() => cancelRefill(x.id, reason), `${x.task_no} cancelled`); };
   const num_ = (it: RefillItem, k: keyof RefillItem, editable: boolean) => editable ? <Input type="number" min={0} value={val(it, k)} onChange={e => set(it, k, +e.target.value, e.currentTarget)} style={{ width: 66, textAlign: 'right', height: 34 }} aria-label={`${label(String(k))} slot ${L.slot(it.machine_slot_id).slot_code}`} /> : val(it, k);
   return <Drawer wide open={!!task} onClose={onClose} title={<span className="row">{x.task_no}<Status s={x.status} /></span>} sub={<span className="row row--wrap" style={{ gap: 6 }}>{m.machine_code} · {m.name}<Pill tone={x.type === 'urgent' ? 'bad' : 'plain'}>{label(x.type)}</Pill>{x.source === 'machine' && <Pill tone="info"><Smartphone size={11} />Started on machine</Pill>}</span>}
@@ -191,7 +191,7 @@ export function RefillHistory() {
   const rows = (data ?? []).filter(x => x.status === 'completed' && Date.parse(x.completed_at!) >= r.from && Date.parse(x.completed_at!) <= r.to && (!q || `${L.machine(x.machine_id).machine_code} ${L.machine(x.machine_id).serial_number}`.toLowerCase().includes(q.toLowerCase())) && (!who || x.assigned_to === who) && (!wh || x.warehouse_id === wh));
   const items = rows.flatMap(x => x.items.map(it => ({ x, it })));
   return <>
-    <PageHeader title="Refill history" sub={`${num(rows.length)} completed visits · ${num(items.reduce((a, i) => a + i.it.loaded_qty, 0))} units loaded`} />
+    <PageHeader title="Refill history" sub={`${num(rows.length)} completed visits · ${plural(items.reduce((a, i) => a + i.it.loaded_qty, 0), 'units')} loaded`} />
     <Tabs value={tab} onChange={setTab} tabs={[{ key: 'machines', label: 'Refilled machines', count: rows.length }, { key: 'items', label: 'Refill items', count: items.length }]} />
     <FilterBar>
       <DateRangePicker value={rs} onChange={setRs} />
@@ -236,13 +236,13 @@ export function MyDay() {
     <PageHeader title={`Hi ${u?.full_name.split(' ')[0] ?? ''}`} sub={`${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })} · ${u?.refiller_code}`} />
     <div className="grid g-3">
       <Kpi featured label="Visits to do" icon={<Truck size={15} />} value={open.length} fmt={num} note={`${open.filter(x => x.type === 'urgent').length} urgent`} onClick={() => go('/refills')} />
-      <Kpi label="Done today" icon={<CheckCheck size={15} />} value={doneToday.length} fmt={num} note={`${num(doneToday.reduce((a, x) => a + sum(x, 'loaded_qty'), 0))} units loaded`} />
-      <Kpi label="Stock in hand" icon={<Package size={15} />} value={stock.reduce((a, s) => a + s.qty_on_hand, 0)} fmt={num} note={`${stock.length} batch lines`} onClick={() => go('/inventory/refiller-stock')} />
+      <Kpi label="Done today" icon={<CheckCheck size={15} />} value={doneToday.length} fmt={num} note={`${plural(doneToday.reduce((a, x) => a + sum(x, 'loaded_qty'), 0), 'units')} loaded`} />
+      <Kpi label="Stock in hand" icon={<Package size={15} />} value={stock.reduce((a, s) => a + s.qty_on_hand, 0)} fmt={num} note={`${plural(stock.length, 'batch lines')}`} onClick={() => go('/inventory/refiller-stock')} />
     </div>
     <div className="grid g-2" style={{ marginTop: 16 }}>
       <Card title="Next visits">{open.length ? <div className="stack-sm">{open.slice(0, 6).map(x => <Link key={x.id} to={`/refills?task=${x.id}`} className="notice"><span className={`notice__ico tone--${x.type === 'urgent' ? 'bad' : 'info'}`}><Truck size={16} /></span><span className="cell__text grow"><b>{L.machine(x.machine_id).machine_code} · {L.location(L.machine(x.machine_id).location_id).name}</b><small>{x.task_no} · {dayMonth(x.scheduled_for)} {time(x.scheduled_for)} · {x.items.length} slots</small></span><Status s={x.status} /></Link>)}</div> : <Empty title="No visits planned" text="New tasks from your warehouse manager appear here." />}</Card>
       <Card title="Machines needing attention">{attention.length ? <div className="stack-sm">{attention.map(m => <Link key={m.id} to={`/machines/${m.machine_code}/inventory`} className="notice"><span className="notice__ico tone--warn"><Cpu size={16} /></span><span className="cell__text grow"><b>{m.machine_code} · {m.name}</b><small>{m.empty} empty · {m.faulty} faulty · {Math.round(m.fill * 100)}% full</small></span></Link>)}</div> : <Empty title="All your machines look fine" />}</Card>
     </div>
-    <p className="muted" style={{ fontSize: 12, marginTop: 12 }}>Tip: on a phone, use the tab bar below. <Sim what="Demo data" /></p>
+    <p className="muted" style={{ fontSize: 12, marginTop: 12 }}>Tip: on a phone, use the tab bar below.</p>
   </>;
 }

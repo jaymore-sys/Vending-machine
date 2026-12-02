@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { Plus, Pencil, Users as UsersIcon, Building2, KeyRound, Unlock, LogOut, Upload, Rocket, Pause, Play, Ban, ChevronDown, Download, Mail, Phone, Sun, Moon, Monitor, Save, LayoutGrid, List, Check } from 'lucide-react';
 import { useApp, useData, useAction, resolvedTheme } from '../state/app';
-import { listWarehouses, saveWarehouse, warehouseCodeTaken, assignManagers, listUsers, emailTaken, saveUser, resetRefillerPin, revokeSession, sessionsOf, setRolePermissions, rolePerms, permissions, listReleases, createRelease, setReleaseStatus, rolloutTargets, startRollout, setRolloutStatus, saveSettings, listAudit, updateProfile, listLedger, placeName, all, L, me } from '../data/api';
+import { listWarehouses, saveWarehouse, warehouseCodeTaken, assignManagers, listUsers, emailTaken, saveUser, resetRefillerPin, revokeSession, sessionsOf, setRolePermissions, rolePerms, permissions, listReleases, createRelease, setReleaseStatus, rolloutTargets, startRollout, setRolloutStatus, saveSettings, listAudit, updateProfile, resetDemo, listLedger, placeName, all, L, me } from '../data/api';
 import type { Warehouse, User, RoleCode, AppRelease, Rollout } from '../data/types';
 import { PageHeader, Tabs, FilterBar, Card, useGo, useQueryState, Link, roleName, roleTone } from '../components/layout';
 import { Button, Status, Pill, Empty, KV, Avatar, Checkbox, Switch, Segmented, CopyField, Sim, SkelCard, label } from '../components/ui';
@@ -11,13 +11,13 @@ import { SearchInput, Combobox, MultiSelect, Field, Input, Select, DateRangePick
 import { Modal, Drawer } from '../components/overlays';
 import { DataTable } from '../components/table';
 import { SegBar } from '../components/charts';
-import { inr, num, date, dateTime, ago, bytes, downloadCSV } from '../lib/format';
+import { inr, num, date, dateTime, ago, bytes, downloadCSV, plural } from '../lib/format';
 import { fadeRows, shake, useLift, switchTheme, gsap, E, reduced } from '../motion';
 
 // ---------- P25 ----------
 type WR = Awaited<ReturnType<typeof listWarehouses>>[number];
 export function Warehouses() {
-  const { user } = useApp(); const { data, loading, error, reload } = useData(listWarehouses); const [q, setQ] = useState(''); const [edit, setEdit] = useState<Warehouse | 'new' | null>(null); const [mgr, setMgr] = useState<WR | null>(null); const [open, setOpen] = useState<WR | null>(null);
+  const { user } = useApp(); const { data, loading, error, reload } = useData(listWarehouses); const [q, setQ] = useState(''); const [newQ, setNewQ] = useQueryState('new'); const [edit, setEditRaw] = useState<Warehouse | 'new' | null>(newQ ? 'new' : null); const setEdit = (x: Warehouse | 'new' | null) => { setEditRaw(x); if (!x && newQ) setNewQ(''); }; const [mgr, setMgr] = useState<WR | null>(null); const [open, setOpen] = useState<WR | null>(null);
   const adm = user?.role === 'administrator';
   const rows = (data ?? []).filter(w => !q || `${w.code} ${w.name} ${w.city}`.toLowerCase().includes(q.toLowerCase()));
   return <>
@@ -31,7 +31,7 @@ export function Warehouses() {
       { key: 'mg', label: 'Managers', render: w => w.managers.length ? <span className="row" style={{ gap: -4 }}>{w.managers.map(u => <span key={u.id} data-tip={u.full_name}><Avatar name={u.full_name} tint={u.tint} size="sm" /></span>)}</span> : <span className="muted">None</span> },
       { key: 's', label: 'Status', render: w => <Status s={w.status} /> },
     ]} empty={<Empty icon={<Building2 size={22} />} title="No warehouses" />} /></Card>
-    <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>Default supplier is held — suppliers are not in the current schema (G-05).</p>
+    <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>Suppliers are not tracked in this version.</p>
     <WarehouseModal w={edit} onClose={() => setEdit(null)} />
     <ManagersModal w={mgr} onClose={() => setMgr(null)} />
     <WarehouseDrawer w={open} onClose={() => setOpen(null)} />
@@ -82,7 +82,7 @@ export function UsersPage() {
   const base = (data ?? []).filter(u => !q || `${u.full_name} ${u.email}`.toLowerCase().includes(q.toLowerCase()));
   const rows = base.filter(u => tab === 'all' || u.role === tab);
   useEffect(() => { fadeRows(grid.current ? Array.from(grid.current.children) : null, { delay: 0.05, y: 10 }); }, [tab, view, !!data]);
-  const access = (u: User) => u.role === 'administrator' ? 'All warehouses' : u.role === 'warehouse_manager' ? `${u.warehouse_ids.length} warehouse${u.warehouse_ids.length === 1 ? '' : 's'}` : `${u.machine_ids.length} machines`;
+  const access = (u: User) => u.role === 'administrator' ? 'All warehouses' : u.role === 'warehouse_manager' ? `${u.warehouse_ids.length} warehouse${u.warehouse_ids.length === 1 ? '' : 's'}` : `${plural(u.machine_ids.length, 'machines')}`;
   return <>
     <PageHeader title="Users" sub="People who can sign in to the dashboard or service mode" actions={<><Segmented label="View" value={view} onChange={setView} options={[{ value: 'cards', label: <><LayoutGrid size={16} /><span className="sr-only">Cards</span></> }, { value: 'table', label: <><List size={16} /><span className="sr-only">Table</span></> }]} /><Button variant="primary" icon={<Plus size={17} />} onClick={() => go('/admin/users/new')}>Add user</Button></>} />
     <Tabs value={tab as 'all'} onChange={v => setTab(v)} tabs={[{ key: 'all', label: 'All', count: base.length }, ...(['administrator', 'admin', 'warehouse_manager', 'refiller'] as RoleCode[]).map(r => ({ key: r as 'all', label: `${roleName(r)}s`, count: base.filter(u => u.role === r).length }))]} />
@@ -141,7 +141,7 @@ export function UserDetail() {
           <div className="row row--wrap" style={{ marginTop: 12 }}><Button icon={<KeyRound size={16} />} onClick={async () => { if (await confirm({ title: 'Reset machine PIN?', text: 'The old PIN stops working on every machine.', confirmLabel: 'Reset' })) { const p = await run(() => resetRefillerPin(cur.id), 'New PIN generated'); if (p) setPin(p); } }}>Reset machine PIN</Button>{(locked || cur.pin_failed_attempts > 0) && <Button icon={<Unlock size={16} />} onClick={() => run(() => resetRefillerPin(cur.id).then(() => undefined), 'PIN unlocked')}>Unlock</Button>}</div>
         </Card>}
         {cur && <Card title="Sessions">{sessions.length ? <div className="stack-sm">{sessions.map(s => <div key={s.id} className="row row--between" style={{ fontSize: 13 }}><span className="cell__text"><b style={{ fontWeight: 500 }}>{s.user_agent}</b><small>{s.ip_address} · {ago(s.created_at)}</small></span>{s.revoked_at || Date.parse(s.expires_at) < Date.now() ? <Pill>{s.revoked_at ? 'Signed out' : 'Expired'}</Pill> : <Button size="sm" variant="danger" icon={<LogOut size={14} />} onClick={() => run(() => revokeSession(s.id), 'Session signed out')}>Sign out</Button>}</div>)}</div> : <Empty title="No sessions" />}</Card>}
-        <p className="muted" style={{ fontSize: 12 }}>Designation, reporting manager, username and languages are held (G-13).</p>
+        <p className="muted" style={{ fontSize: 12 }}>Designation, reporting manager, username and languages come in a later version.</p>
       </div>
     </div>
   </div>;
@@ -155,7 +155,7 @@ export function Roles() {
   const mods = useMemo(() => { const m = new Map<string, string[]>(); permissions().forEach(p => m.set(p.module, [...(m.get(p.module) ?? []), p.code])); return [...m]; }, []);
   const dirty = perms.slice().sort().join() !== rolePerms(role).slice().sort().join(); const locked = role === 'administrator';
   return <>
-    <PageHeader title="Roles & permissions" sub="Four system roles from the schema. Custom roles come later (G-13)." actions={<Button icon={<Plus size={16} />} disabled title="Custom roles are not approved yet">Add role</Button>} />
+    <PageHeader title="Roles & permissions" sub="Four built-in roles. Custom roles come in a later version." actions={<Button icon={<Plus size={16} />} disabled title="Custom roles are not approved yet">Add role</Button>} />
     <div className="grid g-4">{ROLES.map(r => <button key={r} type="button" className="card rolecard" aria-pressed={role === r} onClick={() => setRole(r)} style={{ padding: 18, gap: 8 }}><span className="row row--between"><b>{roleName(r)}</b><Pill tone={roleTone(r)}>System</Pill></span><small>{all.roles().find(x => x.code === r)?.description}</small><span className="row row--between" style={{ fontSize: 12 }}><span>{users?.filter(u => u.role === r).length ?? '…'} users · {rolePerms(r).length} permissions</span><span className="btn btn--link btn--sm" role="link" onClick={e => { e.stopPropagation(); go(`/admin/users?role=${r}`); }}>Assign users</span></span></button>)}</div>
     <Card className="mt" title={`${roleName(role)} permissions`} sub={locked ? 'Administrator always has every permission.' : `${perms.length} of ${permissions().length} granted`} tools={!locked && <span className="row">{dirty && <Button size="sm" variant="ghost" onClick={() => setPerms([...rolePerms(role)])}>Reset</Button>}<Button size="sm" variant="primary" disabled={!dirty} onClick={() => run(() => setRolePermissions(role, perms), `${roleName(role)} permissions saved`)}>Save</Button></span>}>
       <div className="stack-sm">{mods.map(([mod, codes]) => { const on = codes.filter(c => perms.includes(c)).length, isC = closed.includes(mod); return <div key={mod} className="card card--tint" style={{ padding: 0 }}>
@@ -210,7 +210,7 @@ function RolloutModal({ rel, onClose }: { rel: AppRelease | null; onClose: () =>
   useEffect(() => { if (rel) { setType('group'); setTid(null); } }, [rel]);
   const n = type === 'all' || tid ? rolloutTargets(type, tid).length : 0;
   const opts = type === 'group' ? all.groups().map(g => ({ value: g.id, label: g.name })) : type === 'warehouse' ? all.warehouses().map(w => ({ value: w.id, label: w.name, sub: w.code })) : rolloutTargets('all', null).map(m => ({ value: m.id, label: m.machine_code, sub: m.name }));
-  return <Modal open={!!rel} onClose={onClose} title={`Roll out ${rel?.version_name}`} sub="Start with a small group, then widen" foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" icon={<Rocket size={16} />} disabled={!n} onClick={async () => { if (await run(() => startRollout(rel!.id, type, type === 'all' ? null : tid), `Rollout started on ${n} machines (simulated)`)) onClose(); }}>Start rollout ({n})</Button></>}>
+  return <Modal open={!!rel} onClose={onClose} title={`Roll out ${rel?.version_name}`} sub="Start with a small group, then widen" foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" icon={<Rocket size={16} />} disabled={!n} onClick={async () => { if (await run(() => startRollout(rel!.id, type, type === 'all' ? null : tid), `Rollout started on ${plural(n, 'machines')} (simulated)`)) onClose(); }}>Start rollout ({n})</Button></>}>
     <div className="form"><Field label="Target"><Segmented label="Target" full value={type} onChange={x => { setType(x); setTid(null); }} options={[{ value: 'group', label: 'Group' }, { value: 'warehouse', label: 'Warehouse' }, { value: 'machine', label: 'Machine' }, { value: 'all', label: 'All' }]} /></Field>
       {type !== 'all' && <Field label={label(type)} required><Combobox value={tid} onChange={setTid} options={opts} placeholder={`Choose ${type}`} /></Field>}
       <p className="muted" style={{ fontSize: 13 }}>{n} eligible machines (new and retired machines are skipped).</p></div>
@@ -221,11 +221,11 @@ function RolloutModal({ rel, onClose }: { rel: AppRelease | null; onClose: () =>
 const SETTING_TABS: { key: string; label: string; keys: { k: string; label: string; unit: string; min: number; max: number; text?: boolean }[] }[] = [
   { key: 'sales', label: 'Sales & cart', keys: [{ k: 'max_cart_items', label: 'Max cart items', unit: 'items', min: 1, max: 20 }, { k: 'cart_timeout_seconds', label: 'Cart timeout', unit: 'seconds', min: 30, max: 600 }, { k: 'qr_expiry_seconds', label: 'Payment QR expiry', unit: 'seconds', min: 60, max: 900 }] },
   { key: 'support', label: 'Support', keys: [{ k: 'helpline_number', label: 'Helpline number shown on every machine', unit: '', min: 0, max: 0, text: true }] },
-  { key: 'machines', label: 'Machines', keys: [{ k: 'pairing_pin_expiry_hours', label: 'Pairing PIN expiry (G-19)', unit: 'hours', min: 1, max: 72 }, { k: 'service_code_expiry_minutes', label: 'Service code expiry', unit: 'minutes', min: 5, max: 1440 }, { k: 'slot_block_after_failures', label: 'Block slot after failures', unit: 'failures', min: 1, max: 10 }] },
+  { key: 'machines', label: 'Machines', keys: [{ k: 'pairing_pin_expiry_hours', label: 'Pairing PIN expiry', unit: 'hours', min: 1, max: 72 }, { k: 'service_code_expiry_minutes', label: 'Service code expiry', unit: 'minutes', min: 5, max: 1440 }, { k: 'slot_block_after_failures', label: 'Block slot after failures', unit: 'failures', min: 1, max: 10 }] },
   { key: 'alerts', label: 'Alerts', keys: [{ k: 'low_stock_percent', label: 'Low-stock rule', unit: '% of capacity', min: 5, max: 80 }, { k: 'expiry_warning_days', label: 'Expiry warning', unit: 'days', min: 1, max: 180 }, { k: 'offline_after_minutes', label: 'Offline after', unit: 'minutes without heartbeat', min: 1, max: 120 }] },
 ];
 export function SystemSettings() {
-  const run = useAction(); const [tab, setTab] = useState('sales'); const [v, setV] = useState<Record<string, string>>({}); const [note, setNote] = useState(''); const [err, setErr] = useState<Record<string, string>>({}); const panel = useRef<HTMLDivElement>(null);
+  const run = useAction(); const { confirm, toast, signOut } = useApp(); const [tab, setTab] = useState('sales'); const [v, setV] = useState<Record<string, string>>({}); const [note, setNote] = useState(''); const [err, setErr] = useState<Record<string, string>>({}); const panel = useRef<HTMLDivElement>(null);
   const cur = (k: string) => String(all.setting(k) ?? ''); const val = (k: string) => v[k] ?? cur(k);
   const changed = Object.keys(v).filter(k => v[k] !== cur(k));
   useEffect(() => { if (panel.current && !reduced()) gsap.fromTo(panel.current, { opacity: 0, x: 12 }, { opacity: 1, x: 0, duration: 0.4, ease: E.out }); }, [tab]);
@@ -234,8 +234,10 @@ export function SystemSettings() {
   return <>
     <PageHeader title="System settings" sub="Global rules for machines, payments and alerts. Every change is audited." actions={<><Button variant="ghost" disabled={!changed.length} onClick={() => { setV({}); setErr({}); }}>Discard</Button><Button variant="primary" icon={<Save size={16} />} disabled={!changed.length} onClick={save}>Save{changed.length ? ` (${changed.length})` : ''}</Button></>} />
     <div className="vtabs"><div className="vtabs__list" role="tablist" aria-orientation="vertical">{SETTING_TABS.map(x => <button key={x.key} type="button" role="tab" aria-selected={tab === x.key} onClick={() => setTab(x.key)}>{x.label}{x.keys.some(s => v[s.k] != null && v[s.k] !== cur(s.k)) && <span className="badge badge--accent">•</span>}</button>)}</div>
-      <div ref={panel}><Card title={t.label}><div className="form">{t.keys.map(s => { const meta = all.settings().find(x => x.key === s.k); return <Field key={s.k} label={s.label} error={err[s.k]} hint={<>{meta?.description}{meta?.updated_by ? ` · changed ${ago(meta.updated_at)} by ${L.user(meta.updated_by)?.full_name}` : ''}</>}><span className="row"><Input value={val(s.k)} invalid={!!err[s.k]} inputMode={s.text ? 'tel' : 'numeric'} onChange={e => { setV({ ...v, [s.k]: e.target.value }); setErr({ ...err, [s.k]: '' }); }} style={{ maxWidth: 240 }} /><span className="muted" style={{ fontSize: 13 }}>{s.unit}</span></span></Field>; })}
-        {changed.length > 0 && <Field label="Audit note (optional)"><Input value={note} onChange={e => setNote(e.target.value)} placeholder="Why are you changing this?" /></Field>}</div></Card></div></div>
+      <div ref={panel} className="stack"><Card title={t.label}><div className="form">{t.keys.map(s => { const meta = all.settings().find(x => x.key === s.k); return <Field key={s.k} label={s.label} error={err[s.k]} hint={<>{meta?.description}{meta?.updated_by ? ` · changed ${ago(meta.updated_at)} by ${L.user(meta.updated_by)?.full_name}` : ''}</>}><span className="row"><Input value={val(s.k)} invalid={!!err[s.k]} inputMode={s.text ? 'tel' : 'numeric'} onChange={e => { setV({ ...v, [s.k]: e.target.value }); setErr({ ...err, [s.k]: '' }); }} style={{ maxWidth: 240 }} /><span className="muted" style={{ fontSize: 13 }}>{s.unit}</span></span></Field>; })}
+        {changed.length > 0 && <Field label="Audit note (optional)"><Input value={note} onChange={e => setNote(e.target.value)} placeholder="Why are you changing this?" /></Field>}</div></Card>
+        <Card title="Data in this browser" sub="Everything you create is saved in this browser only (prototype — no server)."><div className="row row--between row--wrap"><span className="muted" style={{ fontSize: 13 }}>Reset removes all machines, products, stock, orders, users and settings, and returns to the empty setup with the default Administrator.</span><Button variant="danger" onClick={async () => { const v = await confirm({ title: 'Reset all data?', text: 'This cannot be undone. You will be signed out.', danger: true, confirmLabel: 'Reset everything', reason: { label: 'Type RESET to confirm', required: true } }); if (v === false) return; if (v.trim() !== 'RESET') { toast('Not reset — type RESET exactly.', { tone: 'warn' }); return; } resetDemo(); signOut(); }}>Reset all data</Button></div></Card>
+      </div></div>
   </>;
 }
 
@@ -292,7 +294,7 @@ export function Profile() {
           <label className="row row--between"><span className="cell__text"><b style={{ fontWeight: 600 }}>Collapsed sidebar</b><small>Shortcut [</small></span><Switch checked={prefs.rail} onChange={x => setPrefs({ rail: x })} label="Collapsed sidebar" /></label>
           <p className="muted" style={{ fontSize: 12 }}>Currently {resolvedTheme(prefs.theme)}.</p>
         </div></Card>
-        <Card title="Notifications"><label className="row row--between"><span className="cell__text"><b style={{ fontWeight: 600 }}>In-app alert sounds & badge</b><small>Email and SMS are not part of this prototype (G-33)</small></span><Switch checked={notify} onChange={setNotify} label="In-app notifications" /></label></Card>
+        <Card title="Notifications"><label className="row row--between"><span className="cell__text"><b style={{ fontWeight: 600 }}>In-app alert sounds & badge</b><small>Email and SMS alerts come in a later version</small></span><Switch checked={notify} onChange={setNotify} label="In-app notifications" /></label></Card>
         <Card title="Access"><KV rows={[['Role', roleName(u.role)], ['Warehouses', u.role === 'administrator' ? 'All' : u.warehouse_ids.map(w => L.warehouse(w).code).join(', ') || '—'], ['Machines', u.role === 'administrator' ? 'All' : u.role === 'warehouse_manager' ? 'Via warehouses' : String(u.machine_ids.length)]]} /></Card>
       </div>
     </div>

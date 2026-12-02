@@ -4,13 +4,13 @@ import { Download, Plus, Pencil, Boxes, MapPin, LayoutGrid, Activity as ActIcon,
 import { useData, useAction } from '../state/app';
 import { listMachineActivity, listMachines, saveGroup, saveModel, all, L, machineScope, type Activity, type MachineRow } from '../data/api';
 import type { MachineGroup, MachineModel, LayoutSlot, Location } from '../data/types';
-import { PageHeader, FilterBar, Card, useGo, Link } from '../components/layout';
+import { PageHeader, FilterBar, Card, useGo, Link, useQueryState } from '../components/layout';
 import { Button, Status, Pill, Empty, KV, Segmented, Switch, Stepper, IconButton, LiveDot, label, SkelCard } from '../components/ui';
 import { SearchInput, Combobox, Select, Field, Input, MultiSelect, DateRangePicker, presetRange, type RangeState } from '../components/forms';
 import { Modal, Drawer } from '../components/overlays';
 import { DataTable } from '../components/table';
 import { IndiaMap } from '../components/charts';
-import { dateTime, downloadCSV, inr, num, pct, ago } from '../lib/format';
+import { dateTime, downloadCSV, inr, num, pct, ago, plural } from '../lib/format';
 import { fadeRows, useLift } from '../motion';
 import { LocationModal } from './MachineNew';
 
@@ -79,14 +79,14 @@ function GroupModal({ g, rows, onClose }: { g: MachineGroup | 'new' | null; rows
 
 // ---------- P08 ----------
 export function Locations() {
-  const go = useGo(); const { data } = useData(listMachines); const [edit, setEdit] = useState<Location | 'new' | null>(null); const [open, setOpen] = useState<Location | null>(null); const [q, setQ] = useState('');
+  const go = useGo(); const { data } = useData(listMachines); const [newQ, setNewQ] = useQueryState('new'); const [edit, setEditRaw] = useState<Location | 'new' | null>(newQ ? 'new' : null); const setEdit = (x: Location | 'new' | null) => { setEditRaw(x); if (!x && newQ) setNewQ(''); }; const [open, setOpen] = useState<Location | null>(null); const [q, setQ] = useState('');
   const locs = all.locations().filter(l => !q || `${l.name} ${l.city}`.toLowerCase().includes(q.toLowerCase()));
   const at = (l: Location) => (data ?? []).filter(m => m.location_id === l.id);
   const worst = (ms: MachineRow[]) => ms.some(m => m.status === 'out_of_service' || (m.status === 'active' && m.connectivity === 'offline')) ? 'bad' : ms.some(m => m.status === 'maintenance' || m.alerts) ? 'warn' : ms.length ? 'good' : 'muted';
   return <>
     <PageHeader title="Locations" sub="Sites where machines are installed" actions={<Button variant="primary" icon={<Plus size={17} />} onClick={() => setEdit('new')}>Add location</Button>} />
     <div className="grid g-2-1">
-      <Card title="Map" sub="Self-contained India map (G-18) — click a pin to open the site">{data ? <IndiaMap height={460} pins={all.locations().map(l => ({ id: l.id, lat: l.latitude, lon: l.longitude, label: `${l.name} · ${at(l).length} machines`, tone: worst(at(l)) as 'good' }))} onPin={p => setOpen(all.locations().find(l => l.id === +String(p.id).split(',')[0]) ?? null)} /> : <div className="skel" style={{ height: 460 }} />}</Card>
+      <Card title="Map" sub="Click a pin to open the site">{data ? <IndiaMap height={460} pins={all.locations().map(l => ({ id: l.id, lat: l.latitude, lon: l.longitude, label: `${l.name} · ${plural(at(l).length, 'machines')}`, tone: worst(at(l)) as 'good' }))} onPin={p => setOpen(all.locations().find(l => l.id === +String(p.id).split(',')[0]) ?? null)} /> : <div className="skel" style={{ height: 460 }} />}</Card>
       <Card title="Sites" tools={<SearchInput value={q} onChange={setQ} placeholder="Search" />}><div className="stack-sm" style={{ maxHeight: 460, overflow: 'auto' }}>{locs.map(l => <button key={l.id} type="button" className="notice" onClick={() => setOpen(l)}><span className={`notice__ico tone--${worst(at(l)) === 'muted' ? 'plain' : worst(at(l))}`}><MapPin size={16} /></span><span className="cell__text grow"><b>{l.name}</b><small>{label(l.location_type)} · {l.city} · {at(l).length} machines</small></span>{l.status === 'inactive' && <Pill>Inactive</Pill>}</button>)}</div></Card>
     </div>
     <Card flush className="mt"><DataTable id="locations" rows={locs} rowKey={l => l.id} onRowClick={setOpen} rowMenu={l => [{ label: 'Edit', icon: <Pencil size={16} />, run: () => setEdit(l) }]} cols={[
@@ -125,7 +125,7 @@ function ModelDrawer({ m, inUse, onClose }: { m: MachineModel | 'new' | null; in
   const reshape = (trays: number, per: number) => setV(s => ({ ...s, tray_count: trays, layout: gen(trays, per, s.layout), total_slot_positions: trays * per }));
   const save = async () => { const e: Record<string, string> = {}; if (!v.name.trim()) e.name = 'Enter a model name.'; if (!v.manufacturer.trim()) e.manufacturer = 'Enter the manufacturer.'; setErr(e); if (Object.keys(e).length) return; if (await run(() => saveModel({ ...v, ...(m !== 'new' && m ? { id: m.id } : {}), total_slot_positions: v.layout.length }), 'Model saved')) onClose(); };
   const trays = [...new Set(v.layout.map(s => s.tray_no))];
-  return <Drawer wide open={!!m} onClose={onClose} title={m === 'new' ? 'New model' : v.name} sub={inUse ? `${inUse} machines use this model — layout changes apply to new machines only` : 'Layout editor'} foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>Save model</Button></>}>
+  return <Drawer wide open={!!m} onClose={onClose} title={m === 'new' ? 'New model' : v.name} sub={inUse ? `${plural(inUse, 'machines')} use this model — layout changes apply to new machines only` : 'Layout editor'} foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>Save model</Button></>}>
     <div className="stack">
       <div className="form__grid">
         <Field label="Name" required error={err.name}><Input value={v.name} invalid={!!err.name} onChange={e => setV({ ...v, name: e.target.value })} /></Field>

@@ -9,7 +9,15 @@ import { Shell, homeFor } from './components/layout';
 import Login from './pages/Login';
 
 // Hash routing keeps deep links working on static hosting without server rewrites.
-const P = <M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M) => lazy(() => load().then(m => ({ default: m[name] as React.ComponentType })));
+// Lazy page that renders synchronously once its chunk is in memory (React.lazy alone always suspends on first use).
+const preloads: (() => Promise<unknown>)[] = [];
+const P = <M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M) => {
+  let Ready: React.ComponentType | null = null;
+  const get = () => load().then(m => (Ready = m[name] as React.ComponentType));
+  const Lazy = lazy(() => get().then(C => ({ default: C })));
+  preloads.push(get);
+  return function Page() { return Ready ? <Ready /> : <Lazy />; };
+};
 const dash = () => import('./pages/Dashboard'), alerts = () => import('./pages/Alerts'), mach = () => import('./pages/Machines'), mnew = () => import('./pages/MachineNew'), mdet = () => import('./pages/MachineDetail'), madm = () => import('./pages/MachineAdmin');
 const ref = () => import('./pages/Refills'), prod = () => import('./pages/Products'), stock = () => import('./pages/Stock'), sales = () => import('./pages/Sales'), rep = () => import('./pages/Reports'), adm = () => import('./pages/Admin'), sg = () => import('./pages/Styleguide');
 const pages = {
@@ -43,4 +51,8 @@ const router = createHashRouter([
   ] },
 ]);
 
+// Prefetch every page chunk while the browser is idle so navigation never waits on a download.
+const idle = (f: () => void) => ('requestIdleCallback' in window ? (window as Window & { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(f) : setTimeout(f, 800));
+idle(() => preloads.forEach(get => get().catch(() => {})));
+requestAnimationFrame(() => { const b = document.getElementById('boot'); b?.classList.add('is-done'); setTimeout(() => b?.remove(), 400); });
 createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider><RouterProvider router={router} /></AppProvider></StrictMode>);

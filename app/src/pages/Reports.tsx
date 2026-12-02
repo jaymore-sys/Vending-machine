@@ -11,7 +11,7 @@ import { MultiSelect, Combobox, Field, Select, TagsInput, DateRangePicker, prese
 import { Modal, MenuButton } from '../components/overlays';
 import { DataTable } from '../components/table';
 import { BarChart } from '../components/charts';
-import { dateTime, num, downloadCSV, ago } from '../lib/format';
+import { dateTime, num, downloadCSV, ago, plural } from '../lib/format';
 import { gsap, E, t, shake, useLift, reduced } from '../motion';
 
 const CATS = [...new Set(REPORTS.map(r => r.category))];
@@ -28,12 +28,12 @@ export function ReportCatalogue() {
   return <>
     <PageHeader title="Reports" sub={`${REPORTS.length} report templates · times in Asia/Kolkata`} actions={<span className="inwrap search-in"><Search size={16} /><input className="input input--sm" placeholder="Search reports" aria-label="Search reports" value={q} onChange={e => setQ(e.target.value)} /></span>} />
     <ReportsNav cur="catalogue" />
-    <Segmented label="Category" value={cat} onChange={setCat} options={['All', ...CATS].map(c => ({ value: c, label: c }))} />
+    <div className="hscroll"><Segmented label="Category" value={cat} onChange={setCat} options={['All', ...CATS].map(c => ({ value: c, label: c }))} /></div>
     <div className="stack" style={{ marginTop: 16 }}>{groups.length ? groups.map(([c, rs]) => { const isClosed = closed.includes(c); return <section key={c} className="stack-sm">
       <button type="button" className="row" style={{ fontWeight: 700 }} aria-expanded={!isClosed} onClick={() => setClosed(isClosed ? closed.filter(x => x !== c) : [...closed, c])}><ChevronDown size={18} style={{ transform: isClosed ? 'rotate(-90deg)' : undefined, transition: 'transform .3s' }} />{c} <span className="nav__count">{rs.length}</span></button>
       {!isClosed && <div className="grid g-3">{rs.map(r => <ReportCard key={`${c}-${r.id}`} r={r} pinned={pins.includes(r.id)} onPin={() => togglePin(r.id)} onSchedule={() => setSched(r)} onView={() => go(`/reports/${r.id}`)} />)}</div>}
     </section>; }) : <Card><Empty icon={<FileBarChart size={22} />} title="No reports match" /></Card>}</div>
-    <p className="muted" style={{ fontSize: 12, marginTop: 16 }}>Held until approved: loyalty-point usage (G-01) and consumer feedback (G-03) reports. Tax reports need tax setup (G-12).</p>
+    <p className="muted" style={{ fontSize: 12, marginTop: 16 }}>Loyalty and consumer-feedback reports come in a later version. Tax reports need GST setup.</p>
     <ScheduleModal s={sched ? { template_id: sched.id } : null} onClose={() => setSched(null)} />
   </>;
 }
@@ -42,7 +42,7 @@ function ReportCard({ r, pinned, onPin, onSchedule, onView }: { r: ReportTemplat
   return <div ref={ref} className="card" style={{ display: 'grid', gap: 10, alignContent: 'start' }}>
     <div className="row row--between" style={{ alignItems: 'flex-start' }}><span className="row" style={{ alignItems: 'flex-start' }}><span className="notice__ico tone--info"><FileText size={16} /></span><span className="cell__text"><b style={{ whiteSpace: 'normal' }}>{r.title}</b><small>{r.category}</small></span></span><IconButton size="sm" label={pinned ? 'Unpin' : 'Pin'} onClick={onPin} aria-pressed={pinned}>{pinned ? <PinOff size={15} /> : <Pin size={15} />}</IconButton></div>
     <p className="muted" style={{ fontSize: 13, minHeight: 36 }}>{r.description}</p>
-    <div className="row">{r.needs === 'tax' && <Pill tone="warn">Needs tax setup</Pill>}{r.needs === 'machine' && <Pill tone="info">Pick machines</Pill>}<span className="grow" />{can('reports.schedule') && <Button size="sm" variant="ghost" icon={<CalendarClock size={15} />} onClick={onSchedule} disabled={r.needs === 'tax'}>Schedule</Button>}<Button size="sm" variant="soft" icon={<Eye size={15} />} onClick={onView}>View</Button></div>
+    <div className="row row--wrap">{r.needs === 'tax' && <Pill tone="warn">Needs tax setup</Pill>}{r.needs === 'machine' && <Pill tone="info">Pick machines</Pill>}<span className="grow" />{can('reports.schedule') && <Button size="sm" variant="ghost" icon={<CalendarClock size={15} />} onClick={onSchedule} disabled={r.needs === 'tax'}>Schedule</Button>}<Button size="sm" variant="soft" icon={<Eye size={15} />} onClick={onView}>View</Button></div>
   </div>;
 }
 
@@ -56,7 +56,7 @@ export function ReportView() {
   if (!r) return <><PageHeader title="Report not found" back={{ to: '/reports', label: 'Back to overview' }} /><Empty title={`No report template “${template}”`} /></>;
   const range = presetRange(rs.preset, rs.includeToday, rs.custom);
   const request = async (e: React.MouseEvent) => {
-    if (r.needs === 'tax') { setErr('Tax reports need GST setup, which is not in the current schema (G-12).'); shake(e.currentTarget); return; }
+    if (r.needs === 'tax') { setErr('Tax reports need GST setup, which is not available in this version.'); shake(e.currentTarget); return; }
     if ((r.needs === 'machine' || searchBy === 'machine') && !mids.length) { setErr('At least one machine is required.'); shake(e.currentTarget); return; }
     setErr(''); setBusy(true);
     const ids = mids.length ? mids : assigned ? all.users().find(u => u.id === assigned)!.machine_ids : [];
@@ -66,7 +66,7 @@ export function ReportView() {
   const numIdx = res ? res.cols.findIndex((_, i) => res.rows.length > 0 && res.rows.every(row => typeof row[i] === 'number' || /^−?₹[\d,.]+$/.test(String(row[i])))) : -1;
   const lastMoney = res ? [...res.cols.keys()].reverse().find(i => res.rows.length > 0 && /^−?₹/.test(String(res.rows[0][i]))) ?? numIdx : -1;
   const toNum = (v: string | number) => (typeof v === 'number' ? v : parseFloat(String(v).replace(/[₹,−]/g, '')) * (String(v).startsWith('−') ? -1 : 1) * 100);
-  const params = `${range.label} · ${mids.length ? `${mids.length} machines` : 'all machines'} · ${pay === 'all' ? 'all payments' : 'UPI'}`;
+  const params = `${range.label} · ${mids.length ? `${plural(mids.length, 'machines')}` : 'all machines'} · ${pay === 'all' ? 'all payments' : 'UPI'}`;
   return <>
     <PageHeader title={r.title} sub={r.description} back={{ to: '/reports', label: 'Back to overview' }} crumb={r.title} actions={res && <MenuButton items={[{ label: 'Export CSV', icon: <Download size={16} />, run: () => downloadCSV(`${r.id}.csv`, [res.cols, ...res.rows]) }, { label: 'Export Excel (simulated)', icon: <Download size={16} />, run: () => run(() => requestReport(r.id, params, res.rows.length), 'Excel export queued — see Generated (simulated)') }, { label: 'Export PDF (simulated)', icon: <Download size={16} />, run: () => run(() => requestReport(r.id, params, res.rows.length), 'PDF export queued — see Generated (simulated)') }]}><Button variant="primary" icon={<Download size={16} />}>Export</Button></MenuButton>} />
     <div className="tabs" role="tablist" aria-label={`${r.category} reports`}>{REPORTS.filter(x => x.category === r.category).map(x => <button key={x.id} type="button" role="tab" aria-selected={x.id === r.id} onClick={() => go(`/reports/${x.id}`)}>{x.title}</button>)}</div>
@@ -74,7 +74,7 @@ export function ReportView() {
       <div className="form__grid form__grid--3">
         <Field label="Search by"><Segmented label="Search by" full value={searchBy} onChange={setSearchBy} options={[{ value: 'none', label: 'None' }, { value: 'machine', label: 'Machine names / IDs / serial' }]} /></Field>
         <Field label={<>Machines{(r.needs === 'machine' || searchBy === 'machine') && <i> *</i>}</>} error={err.startsWith('At least') ? err : null}><MultiSelect value={mids} onChange={x => { setMids(x); setErr(''); }} options={machineScope().map(m => ({ value: m.id, label: m.machine_code, sub: `${m.name} · ${m.serial_number}` }))} placeholder="All machines" /></Field>
-        <Field label="Assigned user" hint="Machines assigned to this person (PDF “Supervisor”, G-13)"><Combobox value={assigned} onChange={setAssigned} options={[{ value: 0, label: 'Anyone' }, ...all.users().filter(u => u.role === 'admin' || u.role === 'refiller').map(u => ({ value: u.id, label: u.full_name, sub: label(u.role) }))]} /></Field>
+        <Field label="Assigned user" hint="Machines assigned to this person"><Combobox value={assigned} onChange={setAssigned} options={[{ value: 0, label: 'Anyone' }, ...all.users().filter(u => u.role === 'admin' || u.role === 'refiller').map(u => ({ value: u.id, label: u.full_name, sub: label(u.role) }))]} /></Field>
         {r.filters.includes('payment') && <Field label="Payment mode"><Select value={pay} onChange={e => setPay(e.target.value)}><option value="all">All</option><option value="upi">UPI</option></Select></Field>}
         {r.filters.includes('refilled_by') && <Field label="Refilled by"><Combobox value={refBy} onChange={setRefBy} options={[{ value: 0, label: 'Any refiller' }, ...all.users().filter(u => u.role === 'refiller').map(u => ({ value: u.id, label: u.full_name }))]} /></Field>}
         <Field label="Date range"><DateRangePicker value={rs} onChange={setRs} /></Field>
@@ -84,7 +84,7 @@ export function ReportView() {
     </Card>
     {res && <div ref={out} className="stack mt">
       {res.rows.length > 0 && lastMoney >= 0 && <Card title="Top 15" sub={res.cols[lastMoney]}><BarChart data={res.rows.slice(0, 15).map(row => ({ label: String(row[0]).slice(0, 10), title: String(row[0]), values: [Math.max(0, toNum(row[lastMoney]))] }))} fmt={v => (typeof res.rows[0][lastMoney] === 'number' ? num(v) : `₹${num(v / 100)}`)} height={220} /></Card>}
-      <Card title={`${num(res.rows.length)} rows`} sub={params} flush><DataTable id={`report-${r.id}`} rows={res.rows} rowKey={row => res.rows.indexOf(row)} pageSize={25} cols={res.cols.map((c, i) => ({ key: String(i), label: c, render: (row: (string | number)[]) => i === 0 ? <b>{row[i]}</b> : typeof row[i] === 'number' ? num(row[i] as number) : label(String(row[i])), sort: (row: (string | number)[]) => (typeof row[i] === 'number' || /^−?₹/.test(String(row[i])) ? toNum(row[i]) : String(row[i])), num: typeof res.rows[0]?.[i] === 'number' || /^−?₹/.test(String(res.rows[0]?.[i])), optional: i === 0 ? false : undefined }))} empty={<Empty title="No data for these filters" />} /></Card>
+      <Card title={`${plural(res.rows.length, 'rows')}`} sub={params} flush><DataTable id={`report-${r.id}`} rows={res.rows} rowKey={row => res.rows.indexOf(row)} pageSize={25} cols={res.cols.map((c, i) => ({ key: String(i), label: c, render: (row: (string | number)[]) => i === 0 ? <b>{row[i]}</b> : typeof row[i] === 'number' ? num(row[i] as number) : label(String(row[i])), sort: (row: (string | number)[]) => (typeof row[i] === 'number' || /^−?₹/.test(String(row[i])) ? toNum(row[i]) : String(row[i])), num: typeof res.rows[0]?.[i] === 'number' || /^−?₹/.test(String(res.rows[0]?.[i])), optional: i === 0 ? false : undefined }))} empty={<Empty title="No data for these filters" />} /></Card>
     </div>}
   </>;
 }

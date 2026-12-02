@@ -9,7 +9,7 @@ import { Button, Status, Pill, Empty, Thumb, KV, Avatar, Checkbox, Segmented, la
 import { SearchInput, Combobox, MultiSelect, Field, Input, Select, MoneyInput, DateRangePicker, presetRange, type RangeState } from '../components/forms';
 import { Modal, Drawer } from '../components/overlays';
 import { DataTable, type Col } from '../components/table';
-import { inr, num, date, dateTime, ago, downloadCSV } from '../lib/format';
+import { inr, num, date, dateTime, ago, downloadCSV, plural } from '../lib/format';
 import { shake, flash } from '../motion';
 
 const daysLeft = (d: string) => Math.ceil((Date.parse(d) - Date.now()) / 864e5);
@@ -63,7 +63,7 @@ export function WarehouseStock() {
 function ThresholdModal({ open, onClose, rows }: { open: boolean; onClose: () => void; rows: { p: WS['product']; on: number }[] }) {
   const run = useAction(); const [v, setV] = useState<Record<number, number>>({}); const [q, setQ] = useState(''); useEffect(() => { if (open) setV({}); }, [open]);
   const ch = Object.entries(v).filter(([id, x]) => L.product(+id)!.low_stock_threshold !== x);
-  return <Modal open={open} onClose={onClose} size="lg" title="Adjust re-order level" sub="Warehouse stock at or below this level is flagged as low (products.low_stock_threshold, G-10)" foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ch.length} onClick={async () => { if (await run(() => setThresholds(Object.fromEntries(ch.map(([id, x]) => [+id, x]))), `${ch.length} re-order levels saved`)) onClose(); }}>Save changes{ch.length ? ` (${ch.length})` : ''}</Button></>}>
+  return <Modal open={open} onClose={onClose} size="lg" title="Adjust re-order level" sub="Warehouse stock at or below this level is flagged as low" foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!ch.length} onClick={async () => { if (await run(() => setThresholds(Object.fromEntries(ch.map(([id, x]) => [+id, x]))), `${ch.length} re-order levels saved`)) onClose(); }}>Save changes{ch.length ? ` (${ch.length})` : ''}</Button></>}>
     <div className="stack-sm"><Input placeholder="Search products" value={q} onChange={e => setQ(e.target.value)} aria-label="Search products" />
       <div className="table-wrap" style={{ maxHeight: 420 }}><table className="tx"><thead><tr><th>Product</th><th className="num">On hand</th><th className="num">Re-order level</th></tr></thead><tbody>{rows.filter(r => !q || r.p.name.toLowerCase().includes(q.toLowerCase())).map(r => <tr key={r.p.id} className={v[r.p.id] != null && v[r.p.id] !== r.p.low_stock_threshold ? 'is-sel' : ''}><td>{r.p.name}</td><td className="num">{num(r.on)}</td><td className="num"><Input type="number" min={0} value={v[r.p.id] ?? r.p.low_stock_threshold} onChange={e => setV({ ...v, [r.p.id]: Math.max(0, +e.target.value) })} style={{ width: 90, textAlign: 'right', height: 34 }} aria-label={`Re-order level ${r.p.name}`} /></td></tr>)}</tbody></table></div></div>
   </Modal>;
@@ -200,7 +200,7 @@ export function RefillerStock() {
       { key: 'age', label: 'Held for', render: r => ago(r.updated_at).replace(' ago', ''), sort: r => r.updated_at },
       { key: 'a', label: '', render: r => <Button size="sm" icon={<Undo2 size={14} />} disabled={!can('inventory.adjust') && !can('refill.issue')} onClick={() => { setRet(r); setQty(r.qty_on_hand); }}>Return</Button>, optional: false },
     ]} empty={<Empty icon={<Truck size={22} />} title="No stock with refillers" text="Issued stock appears here until it is loaded or returned." />} /></Card>
-    <Modal open={!!ret} onClose={() => setRet(null)} size="sm" title="Return to warehouse" sub={ret ? `${ret.product.name} · ${ret.batch?.batch_no} · ${ret.user.full_name}` : ''} foot={<><Button onClick={() => setRet(null)}>Cancel</Button><Button variant="primary" disabled={!ret || qty < 1 || qty > ret.qty_on_hand} onClick={async () => { await run(() => returnToWarehouse(ret!.id, qty), `${qty} units returned (ledger RETURN)`); setRet(null); }}>Return {qty}</Button></>}>
+    <Modal open={!!ret} onClose={() => setRet(null)} size="sm" title="Return to warehouse" sub={ret ? `${ret.product.name} · ${ret.batch?.batch_no} · ${ret.user.full_name}` : ''} foot={<><Button onClick={() => setRet(null)}>Cancel</Button><Button variant="primary" disabled={!ret || qty < 1 || qty > ret.qty_on_hand} onClick={async () => { await run(() => returnToWarehouse(ret!.id, qty), `${plural(qty, 'units')} returned (ledger RETURN)`); setRet(null); }}>Return {qty}</Button></>}>
       <Field label="Quantity" hint={`Up to ${ret?.qty_on_hand}`} error={ret && (qty < 1 || qty > ret.qty_on_hand) ? `Enter 1–${ret.qty_on_hand}.` : null}><Input type="number" min={1} max={ret?.qty_on_hand} value={qty} onChange={e => setQty(+e.target.value)} /></Field>
     </Modal>
   </>;

@@ -9,7 +9,7 @@ import { SearchInput, Combobox, MultiSelect, Field } from '../components/forms';
 import { Modal, MenuButton, Popover } from '../components/overlays';
 import { DataTable, type Col } from '../components/table';
 import { IndiaMap } from '../components/charts';
-import { inr, num, pct, ago, downloadCSV } from '../lib/format';
+import { inr, num, pct, ago, downloadCSV, plural } from '../lib/format';
 import { fadeRows, useLift } from '../motion';
 import type { MachineStatus } from '../data/types';
 
@@ -64,7 +64,7 @@ export function Machines() {
   ];
   const isAdm = user?.role === 'administrator';
   return <>
-    <PageHeader title="Machines" sub={data ? `${num(data.length)} machines · ${num(data.filter(m => m.connectivity === 'online').length)} online` : 'Loading fleet…'} actions={<>
+    <PageHeader title="Machines" sub={data ? `${plural(data.length, 'machines')} · ${num(data.filter(m => m.connectivity === 'online').length)} online` : 'Loading fleet…'} actions={<>
       <Segmented label="View" value={view as View} onChange={v => setView(v)} options={[{ value: 'list', label: <><List size={16} /><span className="sr-only">List</span></> }, { value: 'grid', label: <><LayoutGrid size={16} /><span className="sr-only">Grid</span></> }, { value: 'map', label: <><MapIcon size={16} /><span className="sr-only">Map</span></> }]} />
       {isAdm ? <span className="split"><Button variant="primary" icon={<Plus size={17} />} onClick={() => go('/machines/new')}>Add machine</Button><MenuButton items={[{ label: 'Create multiple machines', icon: <Plus size={16} />, run: () => setMulti(true) }, { label: 'Export machine data', icon: <Download size={16} />, run: () => data && downloadCSV(`machines-${new Date().toISOString().slice(0, 10)}.csv`, exportRows(rows)) }, { sep: true }, { label: 'Activate multiple', icon: <Power size={16} />, run: () => setToggleMode('activate') }, { label: 'Suspend multiple', icon: <PowerOff size={16} />, run: () => setToggleMode('suspend') }]}><Button variant="primary" aria-label="More machine actions"><ChevronDown size={16} /></Button></MenuButton></span>
         : <Button icon={<Download size={16} />} onClick={() => data && downloadCSV('machines.csv', exportRows(rows))}>Export</Button>}
@@ -89,7 +89,7 @@ export function Machines() {
     </Popover>
     {data && data.length === 0 ? <Card><Empty icon={<Plus size={22} />} title="No machines yet" text="Add your first machine to start pairing its screen." action={isAdm && <Button variant="primary" onClick={() => go('/machines/new')}>Add machine</Button>} /></Card>
       : view === 'grid' ? <MachineGrid rows={rows} loading={loading && !data} />
-      : view === 'map' ? <Card title="Map" sub="Pins are grouped by site; colour shows the worst machine status (G-18)"><IndiaMap height={480} pins={rows.map(m => ({ id: m.id, lat: m.location.latitude, lon: m.location.longitude, label: `${m.machine_code} · ${m.location.name}`, tone: m.status === 'out_of_service' || (m.connectivity === 'offline' && m.status === 'active') ? 'bad' : m.status === 'maintenance' || m.alerts > 0 || m.empty > 0 ? 'warn' : m.status === 'active' ? 'good' : 'muted' }))} onPin={p => { const ids = String(p.id).split(','); if (ids.length > 1) { setF({ ...f, location: rows.find(m => m.id === +ids[0])!.location_id }); setView('list'); } else go(`/machines/${rows.find(m => m.id === +ids[0])!.machine_code}/overview`); }} /></Card>
+      : view === 'map' ? <Card title="Map" sub="Pins are grouped by site; colour shows the worst machine status"><IndiaMap height={480} pins={rows.map(m => ({ id: m.id, lat: m.location.latitude, lon: m.location.longitude, label: `${m.machine_code} · ${m.location.name}`, tone: m.status === 'out_of_service' || (m.connectivity === 'offline' && m.status === 'active') ? 'bad' : m.status === 'maintenance' || m.alerts > 0 || m.empty > 0 ? 'warn' : m.status === 'active' ? 'good' : 'muted' }))} onPin={p => { const ids = String(p.id).split(','); if (ids.length > 1) { setF({ ...f, location: rows.find(m => m.id === +ids[0])!.location_id }); setView('list'); } else go(`/machines/${rows.find(m => m.id === +ids[0])!.machine_code}/overview`); }} /></Card>
       : <Card flush><DataTable id="machines" rows={data ? rows : undefined} loading={loading} error={error} onRetry={reload} cols={cols} rowKey={m => m.id} defaultSort={['machine', 'asc']} onRowClick={m => go(`/machines/${m.machine_code}/overview`)} rowMenu={menu}
         empty={<Empty title="No machines match these filters" action={<Button size="sm" onClick={() => { setF({ warehouse: 0, group: 0, location: 0, model: 0, stock: '', alerts: false }); setQ(''); setConn(''); setTab('all'); }}>Clear filters</Button>} />}
         bulk={(sel, clear) => <>
@@ -126,11 +126,11 @@ function MachineGrid({ rows, loading }: { rows: MachineRow[]; loading: boolean }
 
 function CreateMultiple({ open, onClose }: { open: boolean; onClose: () => void }) {
   const run = useAction(); const [n, setN] = useState(5); const [v, setV] = useState({ model: 1, warehouse: 1, location: 1, groups: [] as number[] }); const [busy, setBusy] = useState(false);
-  return <Modal open={open} onClose={onClose} title="Create multiple machines" sub="Each machine gets the next free code and its own pairing PIN. Serial numbers can be added later." foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} onClick={async () => { setBusy(true); const r = await run(() => createMachines(n, { model_id: v.model, warehouse_id: v.warehouse, location_id: v.location, group_ids: v.groups, installed_at: null, working_start_time: '08:00', working_end_time: '22:00', refill_window_start: '06:00', refill_window_end: '09:00' }), x => `${x.length} machines created (${x[0].machine_code} – ${x.at(-1)!.machine_code})`); setBusy(false); if (r) onClose(); }}>Create {n} machines</Button></>}>
+  return <Modal open={open} onClose={onClose} title="Create multiple machines" sub="Each machine gets the next free code and its own pairing PIN. Serial numbers can be added later." foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} onClick={async () => { setBusy(true); const r = await run(() => createMachines(n, { model_id: v.model, warehouse_id: v.warehouse, location_id: v.location, group_ids: v.groups, installed_at: null, working_start_time: '08:00', working_end_time: '22:00', refill_window_start: '06:00', refill_window_end: '09:00' }), x => `${plural(x.length, 'machines')} created (${x[0].machine_code} – ${x.at(-1)!.machine_code})`); setBusy(false); if (r) onClose(); }}>Create {n} machines</Button></>}>
     <div className="form">
       <Field label="How many" hint="Up to 50 at a time"><Stepper value={n} onChange={setN} min={1} max={50} label="Number of machines" /></Field>
       <div className="form__grid">
-        <Field label="Model" required><Combobox value={v.model} onChange={x => setV({ ...v, model: x })} options={all.models().map(x => ({ value: x.id, label: x.name, sub: `${x.total_slot_positions} slots` }))} /></Field>
+        <Field label="Model" required><Combobox value={v.model} onChange={x => setV({ ...v, model: x })} options={all.models().map(x => ({ value: x.id, label: x.name, sub: `${plural(x.total_slot_positions, 'slots')}` }))} /></Field>
         <Field label="Warehouse" required><Combobox value={v.warehouse} onChange={x => setV({ ...v, warehouse: x })} options={all.warehouses().map(w => ({ value: w.id, label: w.name, sub: w.code }))} /></Field>
         <Field label="Location" required><Combobox value={v.location} onChange={x => setV({ ...v, location: x })} options={all.locations().map(l => ({ value: l.id, label: l.name, sub: l.city }))} /></Field>
         <Field label="Groups"><MultiSelect value={v.groups} onChange={x => setV({ ...v, groups: x })} options={all.groups().map(g => ({ value: g.id, label: g.name }))} placeholder="No group" /></Field>
@@ -154,7 +154,7 @@ function ToggleMany({ mode, rows, onClose, onSave }: { mode: null | 'activate' |
 function GroupsModal({ rows, onClose }: { rows: MachineRow[] | null; onClose: () => void }) {
   const run = useAction(); const [g, setG] = useState<number[]>([]); const key = rows?.map(r => r.id).join();
   useEffect(() => { setG(rows?.length === 1 ? rows[0].groups.map(x => x.id) : []); }, [key]);
-  return <Modal open={!!rows} onClose={onClose} size="sm" title={rows?.length === 1 ? `Groups for ${rows[0].machine_code}` : `Assign group to ${rows?.length} machines`} foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={async () => { await run(async () => { for (const m of rows!) await updateMachine(m.id, {}, rows!.length === 1 ? g : [...new Set([...m.groups.map(x => x.id), ...g])]); }, 'Groups updated'); onClose(); }}>Save</Button></>}>
+  return <Modal open={!!rows} onClose={onClose} size="sm" title={rows?.length === 1 ? `Groups for ${rows[0].machine_code}` : `Assign group to ${plural(rows?.length ?? 0, 'machines')}`} foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={async () => { await run(async () => { for (const m of rows!) await updateMachine(m.id, {}, rows!.length === 1 ? g : [...new Set([...m.groups.map(x => x.id), ...g])]); }, 'Groups updated'); onClose(); }}>Save</Button></>}>
     <Field label="Groups" hint={rows && rows.length > 1 ? 'Selected groups are added; existing memberships stay.' : undefined}><MultiSelect value={g} onChange={setG} options={all.groups().map(x => ({ value: x.id, label: x.name, sub: x.description }))} placeholder="No group" /></Field>
     <p style={{ marginTop: 10 }}><Link to="/machines/groups">Manage groups</Link></p>
   </Modal>;

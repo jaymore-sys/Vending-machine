@@ -95,21 +95,23 @@ const useCrumbExtra = () => useSyncExternalStore(f => { crumbSubs.add(f); return
 export function Shell() {
   const { user } = useApp();
   const nav = useNavigate(), loc = useLocation(), navType = useNavigationType(), matches = useMatches();
-  const shell = useRef<HTMLDivElement>(null), view = useRef<HTMLDivElement>(null), leaving = useRef(false);
+  const shell = useRef<HTMLDivElement>(null), view = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null), leaving = useRef(false), first = useRef(true);
   const go = useCallback((to: string, opts?: { replace?: boolean }) => {
     document.documentElement.classList.remove('is-nav-open');
     if (to === loc.pathname + loc.search) return;
     if (leaving.current || reduced() || !view.current) { nav(to, opts); return; }
     leaving.current = true;
+    gsap.fromTo(bar.current, { scaleX: 0, opacity: 1 }, { scaleX: 0.7, duration: 0.6, ease: E.out });
     gsap.to(view.current, { opacity: 0, x: -12, duration: 0.18, ease: E.in, onComplete: () => { leaving.current = false; nav(to, opts); } });
   }, [nav, loc.pathname, loc.search]);
   const pageKey = String(matches.at(-1)?.id) + (matches.at(-1)?.params.code ?? '') + (matches.at(-1)?.params.id ?? '');
   useLayoutEffect(() => {
     const v = view.current; if (!v) return;
     window.scrollTo({ top: 0 });
-    gsap.fromTo(v, { opacity: 0, x: navType === 'POP' ? -26 : 26 }, { opacity: 1, x: 0, duration: t(0.7), ease: E.outStrong, clearProps: 'transform,opacity' });
-    tiltRise(v.querySelectorAll('.kpi'), { delay: 0.12 });
-    rise(Array.from(v.querySelectorAll('.card:not(.kpi), .fbar, .tabs')).slice(0, 14), { delay: 0.16, stagger: 0.05 });
+    // S5 page in; the first page after sign-in waits for the shell intro (S1–S4) to clear the stage.
+    gsap.fromTo(v, { opacity: 0, x: navType === 'POP' ? -26 : 26 }, { opacity: 1, x: 0, duration: t(0.7), delay: t(first.current ? 0.25 : 0), ease: E.outStrong, clearProps: 'transform,opacity' });
+    if (!first.current) gsap.to(bar.current, { scaleX: 1, duration: 0.25, ease: E.out, onComplete: () => { gsap.to(bar.current, { opacity: 0, duration: 0.3, delay: 0.1 }); } });
+    first.current = false;
     setCrumb('');
   }, [pageKey]);
   useEffect(() => { if (shell.current) playIntro(shell.current); }, []);
@@ -130,6 +132,7 @@ export function Shell() {
       </div>
       {user.role === 'refiller' && <PhoneTabBar />}
     </div>
+    <div ref={bar} className="routebar" aria-hidden />
     <Palette /><ShortcutsModal /><Toasts /><ConfirmHost /><TipLayer />
   </GoCtx.Provider>;
 }
@@ -150,10 +153,11 @@ function Sidebar() {
     let el = root.querySelector<HTMLElement>('.nav__item[aria-current=page]');
     if (el && el.offsetParent === null || el && el.closest('.nav-group[data-open=false]')) el = el.closest('.nav-group')?.querySelector<HTMLElement>('.nav-group__head') ?? el;
     slideIndicator(pill.current, el, 12, { animate });
+    if (el && (el.offsetTop < root.scrollTop || el.offsetTop + el.offsetHeight > root.scrollTop + root.clientHeight)) root.scrollTo({ top: el.offsetTop - root.clientHeight / 3, behavior: animate && !reduced() ? 'smooth' : 'auto' });
     if (bar.current) { if (el) gsap.to(bar.current, { y: el.offsetTop + el.offsetHeight / 2 - 10, opacity: 1, duration: animate ? t(0.5) : 0, ease: E.outStrong }); else gsap.set(bar.current, { opacity: 0 }); }
   }, []);
   useLayoutEffect(() => { place(!first.current); first.current = false; }, [active, prefs.groups, prefs.rail, place]);
-  useEffect(() => { const ro = new ResizeObserver(() => place(false)); if (navRef.current) ro.observe(navRef.current); return () => ro.disconnect(); }, [place]);
+  useEffect(() => { const ro = new ResizeObserver(() => place(false)); if (navRef.current) ro.observe(navRef.current); const tm = setTimeout(() => place(false), 1300); return () => { ro.disconnect(); clearTimeout(tm); }; }, [place]); // re-measure after the intro (S1–S4) moved the items
   const toggleGroup = (g: NavGroup) => {
     const open = !groupOpen(g); const list = navRef.current?.querySelector<HTMLElement>(`[data-group="${g.id}"] .nav-group__list`);
     if (list && !reduced()) {
@@ -187,7 +191,7 @@ function WarehouseSwitcher({ current }: { current: number | null }) {
   const canAll = user!.role === 'administrator' || user!.role === 'admin' || list.length > 1;
   const pick = (id: number | null) => { setOpen(false); if (id === current) return; setWarehouse(id); toast(`Showing ${id ? list.find(w => w.id === id)!.name : 'all warehouses'}`); };
   return <>
-    <button ref={setEl} type="button" className="switcher" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)} data-tip="Switch warehouse"><span className="switcher__logo">{cur ? cur.code.slice(3, 6) : 'ALL'}</span><span className="switcher__name"><b>{cur ? cur.name : 'All warehouses'}</b><small>{cur ? `${cur.city} · ${cur.code}` : `${list.length} warehouses`}</small></span><ChevronDown size={16} /></button>
+    <button ref={setEl} type="button" className="switcher" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)} data-tip="Switch warehouse"><span className="switcher__logo">{cur ? cur.code.slice(3, 6) : 'ALL'}</span><span className="switcher__name"><b>{cur ? cur.name : 'All warehouses'}</b><small>{cur ? `${cur.city} · ${cur.code}` : `${list.length} warehouse${list.length === 1 ? '' : 's'}`}</small></span><ChevronDown size={16} /></button>
     <Popover anchor={el} open={open} onClose={() => setOpen(false)} width={280}>
       <div className="inwrap" style={{ marginBottom: 6 }}><Search size={16} /><input className="input input--sm" placeholder="Search warehouses" aria-label="Search warehouses" value={q} onChange={e => setQ(e.target.value)} autoFocus /></div>
       <div role="listbox" aria-label="Warehouses">
@@ -212,7 +216,7 @@ function useAccountItems(anchor: Element | null): MenuItem[] {
     { label: dark ? 'Light theme' : 'Dark theme', icon: dark ? <Sun size={16} /> : <Moon size={16} />, run: () => switchTheme(() => setPrefs({ theme: dark ? 'light' : 'dark' }), anchor) },
     { label: 'Keyboard shortcuts', icon: <Keyboard size={16} />, kbd: '?', run: () => window.dispatchEvent(new Event('vt24:shortcuts')) },
   ];
-  if (import.meta.env.DEV) items.push({ sep: true, label: '' }, { heading: 'View as (dev only)' }, ...(['administrator', 'admin', 'warehouse_manager', 'refiller'] as RoleCode[]).map(r => ({ label: roleName(r), icon: <Eye size={16} />, checked: user!.role === r, run: () => { signIn(r); go(homeFor(r)); } })));
+  if (import.meta.env.DEV) items.push({ sep: true, label: '' }, { heading: 'View as (dev only)' }, ...(['administrator', 'admin', 'warehouse_manager', 'refiller'] as RoleCode[]).map(r => ({ label: roleName(r), icon: <Eye size={16} />, checked: user!.role === r, disabled: !all.users().some(u => u.role === r && u.status === 'active'), run: () => { signIn(r); go(homeFor(r)); } })));
   items.push({ sep: true, label: '' }, { label: 'Sign out', icon: <LogOut size={16} />, danger: true, run: () => { signOut(); } });
   return items;
 }
@@ -341,6 +345,13 @@ function PhoneTabBar() {
 export function PageHeader({ title, sub, back, actions, crumb }: { title: string; sub?: ReactNode; back?: { to: string; label: string }; actions?: ReactNode; crumb?: string }) {
   const h = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { splitHeadline(h.current, title); document.title = `${title} · VendTech24`; }, [title]);
+  // P2 / P3 page entrance, run when the page itself mounts (after any lazy chunk), not on the loading skeleton.
+  useLayoutEffect(() => {
+    const v = h.current?.closest('.view'); if (!v) return;
+    const d = document.documentElement.dataset.intro === 'on' ? 0.35 : 0;
+    tiltRise(v.querySelectorAll('.kpi'), { delay: 0.1 + d });
+    rise(Array.from(v.querySelectorAll('.card:not(.kpi), .fbar, .tabs')).slice(0, 14), { delay: 0.14 + d, stagger: 0.05 });
+  }, []);
   useEffect(() => { setCrumb(crumb ?? ''); }, [crumb]);
   return <header className="phead"><div style={{ minWidth: 0 }}>{back && <A_ to={back.to} className="phead__back"><ArrowLeft size={15} />{back.label}</A_>}<h1 ref={h}>{title}</h1>{sub && <p>{sub}</p>}</div>{actions && <div className="phead__actions">{actions}</div>}</header>;
 }

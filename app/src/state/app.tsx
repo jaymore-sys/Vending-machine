@@ -1,7 +1,7 @@
 // App-wide state: session (simulated sign-in), warehouse context, UI prefs, toasts, confirm dialogs, data hook.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { session, me, startSimulation } from '../data/api';
-import { subscribe, dbVersion } from '../data/db';
+import { subscribe, dbVersion, setSaveErrorHandler } from '../data/db';
 import type { RoleCode, User } from '../data/types';
 import { db } from '../data/db';
 
@@ -43,6 +43,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const tid = useRef(0);
   const dismissToast = useCallback((id: number) => { setToasts(ts => ts.map(t => (t.id === id ? { ...t, closing: true } : t))); setTimeout(() => setToasts(ts => ts.filter(t => t.id !== id)), 260); }, []);
   const toast = useCallback((text: string, o: Partial<Omit<Toast, 'id' | 'text'>> = {}) => { const id = ++tid.current; setToasts(ts => [...ts.slice(-2), { id, text, tone: o.tone ?? 'good', action: o.action }]); setTimeout(() => dismissToast(id), o.action ? 5200 : 2800); }, [dismissToast]);
+  useEffect(() => setSaveErrorHandler(() => toast('Browser storage is full — your latest changes were not saved. Remove product images or reset data in System settings.', { tone: 'bad' })), [toast]);
   const confirm = useCallback((c: ConfirmReq) => new Promise<string | false>(resolve => setConfirmReq({ ...c, resolve })), []);
   const closeConfirm = useCallback((v: string | false) => setConfirmReq(r => { r?.resolve(v); return null; }), []);
   // keep the current user object fresh after mutations

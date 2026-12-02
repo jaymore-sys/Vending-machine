@@ -62,7 +62,7 @@ export function DataTable<R>({ id, rows, cols, rowKey, loading, error, onRetry, 
         </tr></thead>
         <tbody ref={body}>
           {loading && !rows ? Array.from({ length: Math.min(size, 8) }, (_, i) => <tr key={i}>{Array.from({ length: span }, (_, j) => <td key={j}><Skel w={j === 0 ? '70%' : '50%'} /></td>)}</tr>)
-            : view.length === 0 ? <tr><td colSpan={span} style={{ height: 'auto' }}>{empty ?? <Empty title="Nothing here" text="Try changing the filters." />}</td></tr>
+            : view.length === 0 ? <tr><td colSpan={span} style={{ height: 'auto' }}>{empty ?? <Empty title="Nothing here yet" />}</td></tr>
             : view.map(r => { const k = rowKey(r), isOpen = open.has(k); return <Fragment key={k}>
               <tr className={[onRowClick && 'is-click', sel.has(k) && 'is-sel', isFresh?.(r) && 'is-fresh'].filter(Boolean).join(' ')} onClick={e => { if ((e.target as HTMLElement).closest('button,a,input,select,label')) return; onRowClick?.(r); }} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) onRowClick?.(r); }} tabIndex={onRowClick ? 0 : undefined}>
                 {bulk && <td className="tx__chk">{(!selectable || selectable(r)) && <Checkbox checked={sel.has(k)} onChange={() => toggle(k)} label="Select row" />}</td>}

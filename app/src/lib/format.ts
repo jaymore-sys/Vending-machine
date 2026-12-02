@@ -40,3 +40,4 @@ export function downloadCSV(name: string, rows: (string | number | null | undefi
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([body], { type: 'text/csv' })), download: name });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
+export const plural = (n: number, word: string) => `${num(n)} ${n === 1 ? word.replace(/ies$/, 'y').replace(/s$/, '') : word}`;

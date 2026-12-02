@@ -97,6 +97,7 @@ export function Sparkline({ values, className = 'kpi__spark' }: { values: number
   const ref = useRef<SVGPathElement>(null); const W = 120, H = 30, max = Math.max(1, ...values), min = Math.min(0, ...values);
   const d = values.map((v, i) => `${i ? 'L' : 'M'}${(i / Math.max(1, values.length - 1)) * W},${H - ((v - min) / (max - min || 1)) * (H - 4) - 2}`).join('');
   useLayoutEffect(() => drawPath(ref.current, 0.4, 1), [d]);
+  if (!values.some(v => v)) return <span className={className} aria-hidden />;
   return <svg className={className} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden><path ref={ref} d={d} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 

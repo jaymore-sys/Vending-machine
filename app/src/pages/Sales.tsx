@@ -173,7 +173,7 @@ export function Payments() {
   const rows = useMemo(() => (orders ?? []).flatMap(o => o.payments.map(p => ({ ...p, order: o }))).filter(p => (tab === 'all' || (tab === 'mismatch' ? p.reconciliation_status === 'mismatch' : p.status === 'failed' || p.status === 'expired')) && (!q || `${p.order.order_no} ${p.upi_ref ?? ''} ${p.razorpay_payment_id ?? ''}`.toLowerCase().includes(q.toLowerCase()))).reverse(), [orders, tab, q]);
   const all_ = orders?.flatMap(o => o.payments) ?? [];
   return <>
-    <PageHeader title="Payments & reconciliation" sub={<>UPI payments from the gateway. Read-only in this phase (G-11). <Sim what="Simulated gateway data" /></>} />
+    <PageHeader title="Payments & reconciliation" sub={<>UPI payments from the gateway. Read-only in this version. <Sim what="Simulated gateway data" /></>} />
     <Tabs value={tab} onChange={setTab} tabs={[{ key: 'all', label: 'All', count: all_.length }, { key: 'mismatch', label: 'Mismatches', count: all_.filter(p => p.reconciliation_status === 'mismatch').length }, { key: 'failed', label: 'Failed / expired', count: all_.filter(p => p.status === 'failed' || p.status === 'expired').length }]} />
     <FilterBar><SearchInput value={q} onChange={setQ} placeholder="Order no, UPI ref or payment ID" /></FilterBar>
     <Card flush><DataTable id="payments" rows={orders ? rows : undefined} loading={loading} error={error} onRetry={reload} rowKey={p => p.id} onRowClick={setOpen} pageSize={25} cols={[

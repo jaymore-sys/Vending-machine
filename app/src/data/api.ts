@@ -148,7 +148,7 @@ function newPin(mid: number) {
 export type MachineInput = Pick<T.Machine, 'name' | 'machine_code' | 'serial_number' | 'model_id' | 'warehouse_id' | 'location_id' | 'working_start_time' | 'working_end_time' | 'refill_window_start' | 'refill_window_end'> & { installed_at: string | null; group_ids: number[]; capacities?: Record<number, number>; usable?: Record<number, boolean> };
 export const codeTaken = (code: string, exceptId?: number) => db.machines.some(m => m.machine_code.toLowerCase() === code.toLowerCase() && m.id !== exceptId);
 export const serialTaken = (s: string, exceptId?: number) => db.machines.some(m => m.serial_number.toLowerCase() === s.toLowerCase() && m.id !== exceptId);
-export const suggestCode = () => `VM-${String(Math.max(...db.machines.map(m => +m.machine_code.slice(3))) + 1).padStart(4, '0')}`;
+export const suggestCode = () => `VM-${String(Math.max(0, ...db.machines.map(m => +m.machine_code.slice(3) || 0)) + 1).padStart(4, '0')}`;
 export async function createMachine(i: MachineInput) {
   const model = L.model(i.model_id), id = db.machines.length + 1;
   const m: T.Machine = { id, machine_code: i.machine_code, name: i.name, serial_number: i.serial_number, model_id: i.model_id, warehouse_id: i.warehouse_id, location_id: i.location_id, status: 'new', connectivity: 'offline', last_seen_at: null, installed_at: i.installed_at, working_start_time: i.working_start_time, working_end_time: i.working_end_time, refill_window_start: i.refill_window_start, refill_window_end: i.refill_window_end, app_version: '—', config_version: 1, current_temperature_c: null, temperature_read_at: null, target_temperature_c: model.kind === 'snack' ? null : 6, kiosk_mode_state: 'locked', service_mode_active: false, created_at: iso(now()) };
@@ -451,6 +451,8 @@ export async function alertAction(ids: number[], action: 'ack' | 'resolve' | 'as
   if (action !== 'read') audit(`alert.${action}`, 'alert', ids.join(','), null, null, extra.note ?? null);
   bump(); return wait(ids.length, 150);
 }
+/** First-run checklist on the dashboard (empty start). */
+export const setupProgress = () => ({ warehouse: db.warehouses.length > 0, location: db.locations.length > 0, product: db.products.length > 0, stock: db.warehouse_inventory.some(w => w.qty_on_hand > 0), machine: db.machines.length > 0, paired: db.machines.some(m => m.status === 'active'), loaded: db.slots.some(s => s.quantity_on_hand > 0), people: db.users.length > 1, firstMachine: db.machines[0]?.machine_code ?? null });
 export const slotsOf = (mid: number) => db.slots.filter(s => s.machine_id === mid);
 export const machineErrorsFor = (mid: number, slotId: number | null = null) => db.machine_errors.filter(e => e.machine_id === mid && (!slotId || e.slot_id === slotId)).slice(-20).reverse();
 export const unreadAlerts = () => { const ids = scopeIds(); return db.alerts.filter(a => !a.read && a.status === 'open' && (!a.machine_id || ids.has(a.machine_id))); };
@@ -530,24 +532,57 @@ export async function saveSettings(vals: Record<string, string | number>) { for 
 export async function listAudit() { return wait(db.audit); }
 export async function updateProfile(p: { full_name: string; phone: string }) { const u = me()!; Object.assign(u, p); audit('profile.updated', 'user', u.email); bump(); return wait(u); }
 
-// ---------- live simulation (G-36): new sales, heartbeats, rollout progress ----------
+// ---------- alerts raised by events (dedupe by key) ----------
+function raiseAlert(a: Pick<T.Alert, 'alert_type' | 'severity' | 'machine_id' | 'slot_id' | 'order_id' | 'title' | 'details' | 'dedupe_key'>) {
+  const t = iso(now()), open = db.alerts.find(x => x.dedupe_key === a.dedupe_key && x.status !== 'resolved');
+  if (open) { open.occurrence_count++; open.last_seen = t; open.read = false; return; }
+  db.alerts.unshift({ id: db.alerts.length + 1, warehouse_id: a.machine_id ? L.machine(a.machine_id).warehouse_id : null, status: 'open', assigned_to: null, acknowledged_by: null, acknowledged_at: null, resolved_by: null, resolved_at: null, resolution_note: null, occurrence_count: 1, first_seen: t, last_seen: t, read: false, ...a });
+}
+
+/** Simulated kiosk sale (G-36): the dashboard has no machines sending real orders, so a tester can create one sale
+ *  from a slot and choose the dispense result to exercise stock, refunds, alerts and reports. Labelled Simulated in the UI. */
+export async function simulateSale(mid: number, slotId: number, qty: number, result: 'success' | 'failed' | 'unknown') {
+  const m = L.machine(mid), s = L.slot(slotId), p = L.product(s.product_id);
+  if (!p) throw new Error('This slot has no product.');
+  if (m.status !== 'active') throw new Error('Only active machines can sell. Pair the screen first.');
+  if (!sellable(s).ok) throw new Error(`Slot ${s.slot_code} can't sell: ${sellable(s).reason}.`);
+  if (qty < 1 || qty > s.quantity_on_hand) throw new Error(`Slot ${s.slot_code} has ${s.quantity_on_hand} in stock.`);
+  const t = now(), id = db.orders.length + 1, order_no = `${rid(3)}-${String(10000 + id)}`, price = s.selling_price_paise;
+  const ok = result === 'success', disp: T.DispenseEvent[] = [];
+  for (let u = 1; u <= qty; u++) { const r = u < qty || ok ? 'success' : result; disp.push({ id: rid(16), line_no: 1, unit_no: u, machine_slot_id: s.id, batch_id: s.batches[0]?.batch_id ?? null, result: r, error_code: r === 'failed' ? 'MOTOR_TIMEOUT' : r === 'unknown' ? 'DROP_SENSOR_NO_SIGNAL' : null, finished_at: iso(t + u * 4000) }); }
+  const good = disp.filter(d => d.result === 'success').length, failed = disp.filter(d => d.result === 'failed').length, unknown = disp.filter(d => d.result === 'unknown').length;
+  const o: T.Order = { id, order_no, machine_id: mid, status: failed || unknown ? 'partially_completed' : 'completed', subtotal_mrp_paise: p.mrp_paise * qty, discount_paise: (p.mrp_paise - price) * qty, total_paise: price * qty, item_count: qty, created_at: iso(t - 90000), paid_at: iso(t - 60000), completed_at: iso(t + qty * 4000),
+    items: [{ line_no: 1, machine_slot_id: s.id, product_id: p.id, quantity: qty, mrp_paise: p.mrp_paise, unit_price_paise: price, line_total_paise: price * qty, item_status: failed ? 'stuck' : unknown ? 'unknown' : 'dispensed', dispensed_qty: good, failed_qty: failed, unknown_qty: unknown, review: unknown ? 'pending' : 'none' }],
+    payments: [{ id: id * 3 + 1, attempt_no: 1, razorpay_qr_id: `qr_${rid()}`, razorpay_order_id: `order_${rid()}`, razorpay_payment_id: `pay_${rid()}`, upi_ref: String(Math.floor(1e11 + Math.random() * 9e11)), amount_paise: price * qty, method: 'upi', status: 'captured', qr_expires_at: iso(t + 90000), confirmed_at: iso(t - 60000), failure_reason: null, reconciliation_status: 'matched', events: [{ id: `evt_${rid()}`, event_type: 'payment.captured', signature_valid: true, processing_result: 'ok', received_at: iso(t - 59000) }] }], dispense: disp };
+  db.orders.push(o); m.last_seen_at = iso(t);
+  const out = good + unknown; s.quantity_on_hand -= out; if (s.batches[0]) s.batches[0].quantity = Math.max(0, s.batches[0].quantity - out);
+  if (good) ledger({ movement_type: 'SALE', product_id: p.id, batch_id: s.batches[0]?.batch_id ?? null, quantity: good, from: { kind: 'slot', id: s.id }, to: null, balance_after: s.quantity_on_hand, reference_type: 'order', reference_id: order_no, machine_id: mid, user_id: null });
+  if (failed) {
+    s.consecutive_failures += failed;
+    db.machine_errors.push({ id: db.machine_errors.length + 1, machine_id: mid, slot_id: s.id, order_id: id, error_code: 'MOTOR_TIMEOUT', error_message: `Slot ${s.slot_code}: motor did not complete a turn`, severity: 'warning', occurred_at: iso(t), received_at: iso(t + 1500) });
+    const r: T.Refund = { id: db.refunds.length + 1, refund_no: `RF-${String(9000 + db.refunds.length)}`, order_id: id, line_no: 1, payment_id: o.payments[0].id, razorpay_refund_id: null, amount_paise: price * failed, reason: 'stuck', trigger: 'auto', status: 'pending', initiated_by: null, created_at: iso(t), processed_at: null, failure_reason: null };
+    db.refunds.push(r); setTimeout(() => { r.status = 'processed'; r.processed_at = iso(now()); r.razorpay_refund_id = `rfnd_${rid()}`; bump(); }, 2500);
+    if (s.consecutive_failures >= Number(all.setting('slot_block_after_failures') ?? 3)) { s.status = 'blocked'; raiseAlert({ alert_type: 'slot_blocked', severity: 'critical', machine_id: mid, slot_id: s.id, order_id: id, title: `Slot ${s.slot_code} blocked on ${m.machine_code}`, details: `${s.consecutive_failures} failed dispenses in a row. Clear the jam, test dispense, then reset slot failures.`, dedupe_key: `slot_blocked:${s.id}` }); }
+  } else if (good) s.consecutive_failures = 0;
+  if (unknown) {
+    s.stock_verified = false;
+    db.machine_errors.push({ id: db.machine_errors.length + 1, machine_id: mid, slot_id: s.id, order_id: id, error_code: 'DROP_SENSOR_NO_SIGNAL', error_message: `Slot ${s.slot_code}: drop sensor did not confirm the product`, severity: 'warning', occurred_at: iso(t), received_at: iso(t + 1500) });
+    raiseAlert({ alert_type: 'unknown_dispense', severity: 'warning', machine_id: mid, slot_id: s.id, order_id: id, title: `Unknown dispense on ${m.machine_code} slot ${s.slot_code}`, details: `Order ${order_no}: decide refund or no refund in the review queue.`, dedupe_key: `unknown:${id}` });
+  }
+  const low = Number(all.setting('low_stock_percent') ?? 25) / 100;
+  if (s.quantity_on_hand / s.capacity <= low) raiseAlert({ alert_type: 'low_stock', severity: s.quantity_on_hand ? 'warning' : 'critical', machine_id: mid, slot_id: s.id, order_id: null, title: `Low stock on ${m.machine_code} slot ${s.slot_code}`, details: `${p.name}: ${s.quantity_on_hand} of ${s.capacity} left.`, dedupe_key: `low:${s.id}` });
+  bump(); return wait(o, 300);
+}
+
+// ---------- background progress for user-started OTA rollouts (simulated) ----------
 let timer: number | null = null;
 export function startSimulation() {
   if (timer) return;
   timer = window.setInterval(() => {
-    const live = db.machines.filter(m => m.status === 'active' && m.connectivity === 'online');
-    for (let k = 0; k < 1 + Math.floor(Math.random() * 2); k++) {
-      const m = live[Math.floor(Math.random() * live.length)]; if (!m) break;
-      const slots = db.slots.filter(s => s.machine_id === m.id && s.product_id && s.quantity_on_hand > 0 && s.status === 'ok'); if (!slots.length) continue;
-      const s = slots[Math.floor(Math.random() * slots.length)], p = L.product(s.product_id)!; const t = now();
-      s.quantity_on_hand--; if (s.batches[0]) s.batches[0].quantity = Math.max(0, s.batches[0].quantity - 1);
-      const o: T.Order = { id: db.orders.length + 1, order_no: `${rid(3)}-${30000 + db.orders.length}`, machine_id: m.id, status: 'completed', subtotal_mrp_paise: p.mrp_paise, discount_paise: p.mrp_paise - s.selling_price_paise, total_paise: s.selling_price_paise, item_count: 1, created_at: iso(t - 90000), paid_at: iso(t - 60000), completed_at: iso(t), items: [{ line_no: 1, machine_slot_id: s.id, product_id: p.id, quantity: 1, mrp_paise: p.mrp_paise, unit_price_paise: s.selling_price_paise, line_total_paise: s.selling_price_paise, item_status: 'dispensed', dispensed_qty: 1, failed_qty: 0, unknown_qty: 0, review: 'none' }], payments: [{ id: db.orders.length * 3 + 1, attempt_no: 1, razorpay_qr_id: `qr_${rid()}`, razorpay_order_id: `order_${rid()}`, razorpay_payment_id: `pay_${rid()}`, upi_ref: String(Math.floor(1e11 + Math.random() * 9e11)), amount_paise: s.selling_price_paise, method: 'upi', status: 'captured', qr_expires_at: iso(t + 90000), confirmed_at: iso(t - 60000), failure_reason: null, reconciliation_status: 'pending', events: [] }], dispense: [{ id: rid(16), line_no: 1, unit_no: 1, machine_slot_id: s.id, batch_id: s.batches[0]?.batch_id ?? null, result: 'success', error_code: null, finished_at: iso(t) }] };
-      db.orders.push(o); m.last_seen_at = iso(t);
-      ledger({ movement_type: 'SALE', product_id: p.id, batch_id: s.batches[0]?.batch_id ?? null, quantity: 1, from: { kind: 'slot', id: s.id }, to: null, balance_after: s.quantity_on_hand, reference_type: 'order', reference_id: o.order_no, machine_id: m.id, user_id: null });
-    }
-    for (const r of db.rollouts.filter(x => x.status === 'active')) { for (const u of r.updates) if (u.status === 'pending' && Math.random() < 0.3) u.status = 'downloading'; else if (u.status === 'downloading' && Math.random() < 0.4) { u.status = Math.random() < 0.08 ? 'failed' : 'installed'; if (u.status === 'installed') L.machine(u.machine_id).app_version = db.releases.find(x => x.id === r.release_id)!.version_name; else u.error_message = 'Checksum mismatch'; } if (r.updates.every(u => u.status === 'installed' || u.status === 'failed')) r.status = 'completed'; }
-    bump();
-  }, 30000);
+    let changed = false;
+    for (const r of db.rollouts.filter(x => x.status === 'active')) { for (const u of r.updates) if (u.status === 'pending' && Math.random() < 0.3) { u.status = 'downloading'; changed = true; } else if (u.status === 'downloading' && Math.random() < 0.4) { changed = true; u.status = Math.random() < 0.08 ? 'failed' : 'installed'; if (u.status === 'installed') L.machine(u.machine_id).app_version = db.releases.find(x => x.id === r.release_id)!.version_name; else u.error_message = 'Checksum mismatch'; } if (r.updates.every(u => u.status === 'installed' || u.status === 'failed')) r.status = 'completed'; }
+    if (changed) bump();
+  }, 15000);
 }
 export const liveFeed = { get on() { return timer != null; }, stop() { if (timer) clearInterval(timer); timer = null; } };
 export { NOW, TODAY, DAY, HOUR, MIN };

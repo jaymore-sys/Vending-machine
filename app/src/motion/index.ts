@@ -157,10 +157,12 @@ export function usePageEntrance(ref: RefObject<HTMLElement | null>, run: (q: (se
 // S1–S4 app intro
 export function playIntro(shell: HTMLElement) {
   if (reduced()) { motionState.liftArmed = true; return; }
-  const tl = gsap.timeline({ onComplete: () => { motionState.liftArmed = true; } });
+  document.documentElement.dataset.intro = 'on';
+  const tl = gsap.timeline({ onComplete: () => { motionState.liftArmed = true; delete document.documentElement.dataset.intro; } });
   if (!phone()) {
     tl.fromTo(shell.querySelector('.side'), { x: -28, opacity: 0 }, { x: 0, opacity: 1, duration: 0.8, ease: E.outStrong, clearProps: 'transform,opacity' }, 0);
-    tl.fromTo(shell.querySelectorAll('.side__head, .switcher, .side__search, .nav > :not(.nav__pill):not(.nav__bar), .side__foot > *'), { opacity: 0, x: -10 }, { opacity: 1, x: 0, duration: 0.5, ease: E.out, stagger: 0.03, clearProps: 'transform,opacity' }, 0.12);
+    tl.fromTo(shell.querySelectorAll('.side__head, .switcher, .side__search, .nav__label, .nav > div > .nav__item, .nav-group, .side__foot > *'), { opacity: 0, x: -10 }, { opacity: 1, x: 0, duration: 0.5, ease: E.out, stagger: 0.03, clearProps: 'transform,opacity' }, 0.12);
+    tl.fromTo(shell.querySelectorAll('.nav__pill, .nav__bar'), { opacity: 0 }, { opacity: 1, duration: 0.4, ease: E.out }, 0.55);
   }
   tl.fromTo(shell.querySelectorAll('.top > *:not(.top__tools), .top__tools > *'), { y: -12, opacity: 0 }, { y: 0, opacity: 1, duration: 0.55, ease: E.out, stagger: 0.035, clearProps: 'transform,opacity' }, 0.15);
   tl.fromTo(shell.querySelector('.stage .panel'), { opacity: 0, y: phone() ? 0 : 14 }, { opacity: 1, y: 0, duration: 0.7, ease: E.outStrong, clearProps: 'transform,opacity' }, 0.08);

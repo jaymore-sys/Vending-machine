@@ -31,6 +31,7 @@ export const Badge = ({ children, tone }: { children: ReactNode; tone?: 'accent'
 export function Delta({ now, prev, invert = false }: { now: number; prev: number; invert?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const d = prev ? (now - prev) / Math.abs(prev) : 0, up = d > 0.0005, down = d < -0.0005;
+  if (!prev) return now ? <span className="delta delta--flat" title="Nothing in the previous period to compare">New</span> : null;
   useEffect(() => { if (ref.current && !reduced()) gsap.fromTo(ref.current, { scale: 0.7, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.5, ease: 'back.out(2.5)', clearProps: 'transform,opacity' }); }, [now, prev]);
   const good = invert ? down : up, cls = up || down ? (good ? 'delta--up' : 'delta--down') : 'delta--flat';
   return <span ref={ref} className={`delta ${cls}`} aria-label={`${(d * 100).toFixed(1)}% vs previous period`}>{up ? <ArrowUp size={11} strokeWidth={2.6} /> : down ? <ArrowDown size={11} strokeWidth={2.6} /> : <Minus size={11} />}{Math.abs(d * 100).toFixed(1)}%</span>;

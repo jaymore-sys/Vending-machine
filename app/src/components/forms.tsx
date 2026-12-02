@@ -46,8 +46,8 @@ export function MultiSelect<V extends string | number>({ value, onChange, option
   const [el, setEl] = useState<HTMLButtonElement | null>(null); const [open, setOpen] = useState(false); const [q, setQ] = useState('');
   const list = options.filter(o => !q || o.label.toLowerCase().includes(q.toLowerCase()) || o.sub?.toLowerCase().includes(q.toLowerCase())).slice(0, 80);
   return <>
-    <button ref={setEl} type="button" className="select" style={{ height: 'auto', minHeight: 42, padding: '6px 34px 6px 8px', display: 'flex', flexWrap: 'wrap', gap: 6, textAlign: 'left' }} onClick={() => setOpen(o => !o)} aria-haspopup="listbox">
-      {value.length ? value.map(v => { const o = options.find(x => x.value === v); return <span key={String(v)} className="tag">{o?.label ?? v}<span role="button" aria-label={`Remove ${o?.label}`} onClick={e => { e.stopPropagation(); onChange(value.filter(x => x !== v)); }} style={{ display: 'grid', color: 'var(--muted)' }}><X size={13} /></span></span>; }) : <span className="muted" style={{ padding: '4px 4px' }}>{placeholder}</span>}
+    <button ref={setEl} type="button" className="select" style={{ height: 'auto', minHeight: 'var(--ms-h, 42px)', padding: '6px 34px 6px 8px', display: 'flex', flexWrap: 'wrap', gap: 6, textAlign: 'left' }} onClick={() => setOpen(o => !o)} aria-haspopup="listbox">
+      {value.length ? value.map(v => { const o = options.find(x => x.value === v); return <span key={String(v)} className="tag">{o?.label ?? v}<span role="button" aria-label={`Remove ${o?.label}`} onClick={e => { e.stopPropagation(); onChange(value.filter(x => x !== v)); }} style={{ display: 'grid', color: 'var(--muted)' }}><X size={13} /></span></span>; }) : <span className="muted" style={{ padding: '0 4px' }}>{placeholder}</span>}
     </button>
     <Popover anchor={el} open={open} onClose={() => setOpen(false)} width={Math.max(280, el?.offsetWidth ?? 0)}>
       <div className="inwrap" style={{ marginBottom: 6 }}><Search size={16} /><input className="input input--sm" value={q} placeholder="Search…" aria-label="Search options" onChange={e => setQ(e.target.value)} /></div>
@@ -108,6 +108,8 @@ export function TagsInput({ value, onChange, placeholder = 'Type and press Enter
   return <div className="input" style={{ height: 'auto', minHeight: 42, display: 'flex', flexWrap: 'wrap', gap: 6, padding: 6, alignItems: 'center' }} aria-invalid={bad || undefined}>{value.map(v => <span key={v} className="tag">{v}<button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(value.filter(x => x !== v))}><X size={13} /></button></span>)}<input value={q} placeholder={value.length ? '' : placeholder} aria-label={placeholder} onChange={e => { setQ(e.target.value); setBad(false); }} onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(); } if (e.key === 'Backspace' && !q && value.length) onChange(value.slice(0, -1)); }} onBlur={add} style={{ flex: 1, minWidth: 120, border: 0, background: 'none', outline: 'none', height: 28 }} /></div>;
 }
 
+/** Downscale to ≤ 640 px WebP so images fit in browser storage (ponytail: real storage is backend work). */
+async function shrink(f: File) { const bmp = await createImageBitmap(f); const k = Math.min(1, 640 / Math.max(bmp.width, bmp.height)); const c = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) }); c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height); return c.toDataURL('image/webp', 0.82); }
 /** Image upload — validates type by file content (magic bytes) and ≤ 5 MB (WF §5). Storage is simulated (object URL). */
 export interface UploadImage { id: number; url: string; is_primary: boolean; status: 'active' | 'deleted'; uploaded_at: string }
 export function ImageUpload({ value, onChange }: { value: UploadImage[]; onChange: (v: UploadImage[]) => void }) {
@@ -115,7 +117,7 @@ export function ImageUpload({ value, onChange }: { value: UploadImage[]; onChang
   const sniff = async (f: File) => { const b = new Uint8Array(await f.slice(0, 12).arrayBuffer()); const h = [...b].map(x => x.toString(16).padStart(2, '0')).join(''); return h.startsWith('ffd8ff') || h.startsWith('89504e47') || (h.startsWith('52494646') && h.slice(16, 24) === '57454250'); };
   const add = async (files: FileList | null) => {
     if (!files) return; setErr(''); const next = [...value];
-    for (const f of Array.from(files)) { if (f.size > 5 * 1024 * 1024) { setErr(`${f.name} is larger than 5 MB.`); continue; } if (!(await sniff(f))) { setErr(`${f.name} isn't a real JPG, PNG or WebP image.`); continue; } next.push({ id: Date.now() + Math.random(), url: URL.createObjectURL(f), is_primary: !next.some(i => i.is_primary && i.status === 'active'), status: 'active', uploaded_at: new Date().toISOString() }); }
+    for (const f of Array.from(files)) { if (f.size > 5 * 1024 * 1024) { setErr(`${f.name} is larger than 5 MB.`); continue; } if (!(await sniff(f))) { setErr(`${f.name} isn't a real JPG, PNG or WebP image.`); continue; } next.push({ id: Date.now() + Math.random(), url: await shrink(f), is_primary: !next.some(i => i.is_primary && i.status === 'active'), status: 'active', uploaded_at: new Date().toISOString() }); }
     onChange(next);
     requestAnimationFrame(() => { const items = grid.current?.querySelectorAll('.upload-item'); const last = items?.[items.length - 1]; if (last && !reduced()) gsap.fromTo(last, { scale: 0.9, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.4, ease: 'back.out(1.6)' }); });
   };

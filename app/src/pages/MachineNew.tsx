@@ -10,7 +10,7 @@ import { Field, Input, Combobox, MultiSelect, Steps, Select } from '../component
 import { Modal } from '../components/overlays';
 import { gsap, E, t, shake, reduced, floatUp } from '../motion';
 
-import { date, num } from '../lib/format';
+import { date, num, plural } from '../lib/format';
 
 interface V { name: string; machine_code: string; serial_number: string; model_id: number | null; warehouse_id: number | null; location_id: number | null; group_ids: number[]; installed_at: string; working_start_time: string; working_end_time: string; refill_window_start: string; refill_window_end: string }
 const STEPS = ['Machine', 'Slots', 'Review & create'];
@@ -52,7 +52,7 @@ export function MachineNew() {
           <Field label="Machine name" required error={err.name}><Input value={v.name} invalid={!!err.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Infinity IT Park — Tower B lobby" /></Field>
           <Field label="Machine code" required error={err.machine_code} hint="Suggested next free code; must be unique"><Input className="mono" value={v.machine_code} invalid={!!err.machine_code} onChange={e => set('machine_code', e.target.value.toUpperCase())} /></Field>
           <Field label="Serial number" required error={err.serial_number}><Input className="mono" value={v.serial_number} invalid={!!err.serial_number} onChange={e => set('serial_number', e.target.value)} placeholder="From the machine plate" /></Field>
-          <Field label="Model" required error={err.model_id}><Combobox value={v.model_id} invalid={!!err.model_id} onChange={x => { set('model_id', x); setCap({}); setUsable({}); }} options={all.models().filter(m => m.status === 'active').map(m => ({ value: m.id, label: m.name, sub: `${m.manufacturer} · ${m.tray_count} trays · ${m.total_slot_positions} slots` }))} placeholder="Choose a model" /></Field>
+          <Field label="Model" required error={err.model_id}><Combobox value={v.model_id} invalid={!!err.model_id} onChange={x => { set('model_id', x); setCap({}); setUsable({}); }} options={all.models().filter(m => m.status === 'active').map(m => ({ value: m.id, label: m.name, sub: `${m.manufacturer} · ${m.tray_count} trays · ${plural(m.total_slot_positions, 'slots')}` }))} placeholder="Choose a model" /></Field>
           <Field label="Warehouse" required error={err.warehouse_id}><Combobox value={v.warehouse_id} invalid={!!err.warehouse_id} onChange={x => set('warehouse_id', x)} options={all.warehouses().filter(w => w.status === 'active').map(w => ({ value: w.id, label: w.name, sub: w.code }))} placeholder="Stock comes from" /></Field>
           <Field label="Location" required error={err.location_id} hint={<button type="button" className="btn btn--link btn--sm" style={{ padding: 0, height: 'auto' }} onClick={() => setLocModal(true)}><Plus size={13} />Add location</button>}><Combobox value={v.location_id} invalid={!!err.location_id} onChange={x => set('location_id', x)} options={all.locations().filter(l => l.status === 'active').map(l => ({ value: l.id, label: l.name, sub: `${label(l.location_type)} · ${l.city}` }))} placeholder="Where it is installed" /></Field>
           <Field label="Groups"><MultiSelect value={v.group_ids} onChange={x => set('group_ids', x)} options={all.groups().map(g => ({ value: g.id, label: g.name }))} placeholder="No group" /></Field>
@@ -67,7 +67,7 @@ export function MachineNew() {
       </Card>
       : <Card title="Review & create"><div className="grid g-2">
         <KV rows={[['Name', v.name], ['Code', <span className="mono">{v.machine_code}</span>], ['Serial', <span className="mono">{v.serial_number}</span>], ['Model', model?.name], ['Warehouse', v.warehouse_id && L.warehouse(v.warehouse_id).name], ['Location', v.location_id && L.location(v.location_id).name], ['Groups', v.group_ids.map(g => all.groups().find(x => x.id === g)?.name).join(', ') || '—']]} />
-        <KV rows={[['Installed', v.installed_at ? date(v.installed_at) : 'Not yet'], ['Working hours', `${v.working_start_time} – ${v.working_end_time}`], ['Refill window', `${v.refill_window_start} – ${v.refill_window_end}`], ['Usable slots', num(layout.filter(s => usable[s.slot_no] ?? s.is_usable).length)], ['Total capacity', `${num(layout.filter(s => usable[s.slot_no] ?? s.is_usable).reduce((a, s) => a + (cap[s.slot_no] ?? s.default_capacity), 0))} units`], ['Starts as', <Pill tone="info">New (not activated)</Pill>]]} />
+        <KV rows={[['Installed', v.installed_at ? date(v.installed_at) : 'Not yet'], ['Working hours', `${v.working_start_time} – ${v.working_end_time}`], ['Refill window', `${v.refill_window_start} – ${v.refill_window_end}`], ['Usable slots', num(layout.filter(s => usable[s.slot_no] ?? s.is_usable).length)], ['Total capacity', `${plural(layout.filter(s => usable[s.slot_no] ?? s.is_usable).reduce((a, s) => a + (cap[s.slot_no] ?? s.default_capacity), 0), 'units')}`], ['Starts as', <Pill tone="info">New (not activated)</Pill>]]} />
       </div></Card>}
     </div>
     {!done && <div className="row row--between" style={{ marginTop: 16 }}><Button variant="ghost" onClick={cancel}>Cancel</Button><span className="row">{step > 0 && <Button icon={<ArrowLeft size={16} />} onClick={back}>Back</Button>}{step < 2 ? <Button variant="primary" iconRight={<ArrowRight size={16} />} onClick={next}>Continue</Button> : <Button variant="primary" icon={<Check size={16} />} loading={busy} onClick={create}>Create machine</Button>}</span></div>}
@@ -92,7 +92,7 @@ function Success({ r, onAnother }: { r: { machine: Machine; pin: PairingCode }; 
       <div className="stack">
         {paired ? <div className="row"><span className="notice__ico tone--good"><Check size={18} /></span><span className="cell__text"><b>{paired}</b><small>Device registered, setup downloaded, machine now Active.</small></span></div>
           : <div className="row"><span className="spin" /><span className="cell__text"><b>Waiting for device…</b><small>{r.machine.machine_code} stays New until a screen pairs.</small></span></div>}
-        {!paired && <div className="stack-sm"><span className="field__label">Demo: pretend the technician typed</span><span className="row"><Input className="mono" value={typed} onChange={e => setTyped(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label="PIN typed on the device" style={{ maxWidth: 140 }} /><Button variant="soft" loading={busy} icon={<Cpu size={16} />} onClick={sim}>Simulate device paired</Button></span></div>}
+        {!paired && <div className="stack-sm"><span className="field__label">Simulate the technician entering this PIN on the screen</span><span className="row"><Input className="mono" value={typed} onChange={e => setTyped(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label="PIN typed on the device" style={{ maxWidth: 140 }} /><Button variant="soft" loading={busy} icon={<Cpu size={16} />} onClick={sim}>Simulate device paired</Button></span></div>}
       </div>
     </Card>
     <Card title="Next steps" className="form__full"><div className="row row--wrap">

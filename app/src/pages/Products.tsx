@@ -10,12 +10,12 @@ import { Button, Status, Pill, Empty, Switch, Chips, Thumb, Checkbox, Segmented,
 import { SearchInput, Combobox, MultiSelect, Field, Input, Select, MoneyInput, ImageUpload, type UploadImage } from '../components/forms';
 import { Modal, MenuButton } from '../components/overlays';
 import { DataTable, type Col } from '../components/table';
-import { inr, num, date, dateTime, downloadCSV } from '../lib/format';
+import { inr, num, date, dateTime, downloadCSV, plural } from '../lib/format';
 import { shake, flipCapture, flipPlay, fadeRows, flash, useLift } from '../motion';
 
 type Row = Awaited<ReturnType<typeof listProducts>>[number];
 const primary = (p: Product) => p.images.find(i => i.is_primary && i.status === 'active')?.url;
-const SAMPLE = [['sku', 'name', 'brand', 'category', 'size_value', 'size_unit', 'mrp_inr', 'default_price_inr', 'barcode', 'shelf_life_days'], ['CC-COKE-500', 'Coca-Cola 500 ml', 'Coca-Cola', 'Cold drinks', 500, 'ml', 50, 48, '8901764012345', 180]];
+const SAMPLE = [['sku', 'name', 'brand', 'category', 'size_value', 'size_unit', 'mrp_inr', 'default_price_inr', 'barcode', 'shelf_life_days'], ['EX-COLA-500', 'Cola 500 ml', 'Your brand', 'Cold drinks', 500, 'ml', 50, 48, '8901764012345', 180]];
 
 export function Products() {
   const go = useGo(); const run = useAction(); const { toast } = useApp();
@@ -43,7 +43,7 @@ export function Products() {
     { key: 'status', label: 'Status', render: p => <Switch checked={p.status === 'active'} onChange={v => toggle(p, v)} label={`${p.name} active`} disabled={!can('products.edit')} /> },
   ];
   return <>
-    <PageHeader title="Products" sub={data ? `${num(data.length)} products · ${num(data.filter(p => p.status === 'active').length)} active` : 'Loading catalogue…'} actions={<>
+    <PageHeader title="Products" sub={data ? `${plural(data.length, 'products')} · ${num(data.filter(p => p.status === 'active').length)} active` : 'Loading catalogue…'} actions={<>
       <Segmented label="View" value={view} onChange={v => { flipS.current = flipCapture(wrap.current); setView(v); }} options={[{ value: 'list', label: <><List size={16} /><span className="sr-only">List</span></> }, { value: 'gallery', label: <><LayoutGrid size={16} /><span className="sr-only">Gallery</span></> }]} />
       {can('products.edit') && <span className="split"><Button variant="primary" icon={<Plus size={17} />} onClick={() => go('/inventory/products/new')}>Add product</Button><MenuButton items={[{ label: 'Bulk upload', icon: <Upload size={16} />, run: () => setBulk('upload') }, { label: 'Bulk upload history', icon: <History size={16} />, run: () => setBulk('history') }, { label: 'Sample file', icon: <FileDown size={16} />, run: () => downloadCSV('products-sample.csv', SAMPLE) }]}><Button variant="primary" aria-label="More product actions"><ChevronDown size={16} /></Button></MenuButton></span>}
     </>} />
@@ -64,8 +64,8 @@ export function Products() {
         <label className="row" style={{ fontWeight: 600, fontSize: 13 }}><Checkbox checked={draft.popular} onChange={x => setDraft({ ...draft, popular: x })} label="Popular only" />Popular only</label>
         <label className="row" style={{ fontWeight: 600, fontSize: 13 }}><Checkbox checked={draft.low} onChange={x => setDraft({ ...draft, low: x })} label="Low stock" />At or below the low-stock threshold</label></div>
     </Modal>
-    <BulkUpload mode={bulk} onClose={() => setBulk(null)} onDone={n => toast(`${n} products imported`)} />
-    <Modal open={!!catFor} onClose={() => setCatFor(null)} size="sm" title={`Change category for ${catFor?.length} products`}><CatPicker onPick={id => run(() => bulkProducts(catFor!, { category_id: id }), 'Category changed').then(() => setCatFor(null))} /></Modal>
+    <BulkUpload mode={bulk} onClose={() => setBulk(null)} onDone={n => toast(`${plural(n, 'products')} imported`)} />
+    <Modal open={!!catFor} onClose={() => setCatFor(null)} size="sm" title={`Change category for ${plural(catFor?.length ?? 0, 'products')}`}><CatPicker onPick={id => run(() => bulkProducts(catFor!, { category_id: id }), 'Category changed').then(() => setCatFor(null))} /></Modal>
   </>;
 }
 function CatPicker({ onPick }: { onPick: (id: number) => void }) { const [c, setC] = useState<number | null>(null); return <div className="stack"><Field label="Category"><Combobox value={c} onChange={setC} options={all.categories().map(x => ({ value: x.id, label: x.name }))} /></Field><Button variant="primary" disabled={!c} onClick={() => onPick(c!)}>Apply</Button></div>; }
@@ -127,7 +127,7 @@ export function ProductForm() {
   if (id && data === null) return <><PageHeader title="Product not found" back={{ to: '/inventory/products', label: 'Products' }} /><Empty title="This product doesn't exist" /></>;
   if (id && !data) return <div className="stack"><div className="skel" style={{ height: 40, width: 280 }} /><div className="card skel" style={{ height: 400 }} /></div>;
   return <form ref={form} onSubmit={save} noValidate>
-    <PageHeader crumb={id ? v.sku : 'New'} title={id ? `Edit ${data?.p.name}` : 'Add product'} back={{ to: '/inventory/products', label: 'Products' }} sub={id ? `${data?.slots} slots use this product · warehouse stock ${num(data?.stock.warehouse ?? 0)}` : 'Fields marked * are required'} actions={<><Button onClick={cancel}>Cancel</Button><Button variant="primary" type="submit" loading={busy}>{id ? 'Update' : 'Save'}</Button></>} />
+    <PageHeader crumb={id ? v.sku : 'New'} title={id ? `Edit ${data?.p.name}` : 'Add product'} back={{ to: '/inventory/products', label: 'Products' }} sub={id ? `${plural(data?.slots ?? 0, 'slots')} use this product · warehouse stock ${num(data?.stock.warehouse ?? 0)}` : 'Fields marked * are required'} actions={<><Button onClick={cancel}>Cancel</Button><Button variant="primary" type="submit" loading={busy}>{id ? 'Update' : 'Save'}</Button></>} />
     <div className="grid g-main-side">
       <div className="stack">
         <Card title="Basics"><div className="form__grid">

@@ -10,7 +10,7 @@ import { Field, MoneyInput, Combobox, Input } from '../components/forms';
 import { Modal } from '../components/overlays';
 import { DataTable } from '../components/table';
 import { gsap, E, flash, floatUp, shake, reduced, fadeRows } from '../motion';
-import { inr, num, date, ago } from '../lib/format';
+import { inr, num, date, ago, plural } from '../lib/format';
 
 type MD = NonNullable<Awaited<ReturnType<typeof getMachine>>>;
 type SlotP = MD['slots'][number];
@@ -136,7 +136,7 @@ export function InventoryTab({ d }: { d: MD }) {
     if (ups && !src) { setSrcErr(true); shake(document.getElementById('inv-src')); return; }
     setBusy(true);
     if (visChanges.length) await run(() => saveSlots(d.m.id, Object.fromEntries(visChanges.map(([id, v]) => [+id, { ...draftOf(L.slot(+id)), ...v }])), 'Visibility changed from live inventory'));
-    if (changes.length) { const r = await run(() => liveInventoryUpdate(d.m.id, Object.fromEntries(changes.map(([id, v]) => [+id, v])), src ? { kind: src[0] === 'w' ? 'warehouse' : 'user', id: +src.slice(1) } : { kind: 'warehouse', id: d.m.warehouse_id }), x => `${num(x.loaded)} units loaded (recorded as a dashboard refill)${x.adjustments ? ` · ${x.adjustments} reduction${x.adjustments > 1 ? 's' : ''} sent for approval` : ''}`); if (r) setTarget({}); }
+    if (changes.length) { const r = await run(() => liveInventoryUpdate(d.m.id, Object.fromEntries(changes.map(([id, v]) => [+id, v])), src ? { kind: src[0] === 'w' ? 'warehouse' : 'user', id: +src.slice(1) } : { kind: 'warehouse', id: d.m.warehouse_id }), x => `${plural(x.loaded, 'units')} loaded (recorded as a dashboard refill)${x.adjustments ? ` · ${x.adjustments} reduction${x.adjustments > 1 ? 's' : ''} sent for approval` : ''}`); if (r) setTarget({}); }
     setVis({}); setBusy(false);
   };
   const trays = [...new Set(d.slots.map(s => s.tray_no))];
@@ -147,7 +147,7 @@ export function InventoryTab({ d }: { d: MD }) {
       <div className="card kpi"><span className="kpi__label">Slots needing refill</span><span className="kpi__value">{num(need)}</span><span className="kpi__note">Below 50% of capacity</span></div>
       <div className="card kpi"><span className="kpi__label">Faulty / blocked</span><span className="kpi__value" style={{ color: faulty.length ? 'var(--bad)' : undefined }}>{faulty.length}</span>{faulty.length > 0 && <button type="button" className="btn btn--link btn--sm" style={{ justifySelf: 'start', padding: 0 }} onClick={() => setAttention(true)}>Show details</button>}</div>
     </div>
-    <Card title="Update quantities" sub="Increases load stock from the selected location and are recorded as a dashboard refill. Decreases become adjustment requests for approval (G-06)." tools={<span className="row row--wrap"><Button size="sm" onClick={() => bulk(d.slots, true)}>Machine full</Button><Button size="sm" onClick={() => bulk(d.slots, false)}>Machine empty</Button></span>}>
+    <Card title="Update quantities" sub="Increases load stock from the selected location and are recorded as a dashboard refill. Decreases become adjustment requests for approval." tools={<span className="row row--wrap"><Button size="sm" onClick={() => bulk(d.slots, true)}>Machine full</Button><Button size="sm" onClick={() => bulk(d.slots, false)}>Machine empty</Button></span>}>
       <div className="row row--wrap" style={{ marginBottom: 14, alignItems: 'flex-end' }}>
         <div id="inv-src" style={{ width: 320 }}><Field label="Stock location" required error={srcErr ? 'Choose where the loaded stock comes from.' : null}><Combobox value={src || null} invalid={srcErr} onChange={v => { setSrc(v); setSrcErr(false); }} options={sources} placeholder="Warehouse or refiller" /></Field></div>
         <span className="grow" />

@@ -3,15 +3,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router';
 import { Pencil, Power, PowerOff, RefreshCw, Truck, MoreHorizontal, Thermometer, KeyRound, Smartphone, Ban, Wrench, RotateCcw, FileUp, Home, Play, Send, Ticket, Download, Clock, History, Receipt, IndianRupee, Gauge, Package } from 'lucide-react';
 import { useApp, useData, useAction } from '../state/app';
-import { getMachine, setMachineStatus, issueCommand, commandLabel, issueServiceCode, revokeServiceCode, generatePin, revokeDevice, simulatePairing, updateMachine, codeTaken, serialTaken, all, can, L, listAudit } from '../data/api';
+import { getMachine, simulateSale, setMachineStatus, issueCommand, commandLabel, issueServiceCode, revokeServiceCode, generatePin, revokeDevice, simulatePairing, updateMachine, codeTaken, serialTaken, all, can, L, listAudit } from '../data/api';
 import type { CommandType, RefillTask } from '../data/types';
 import { PageHeader, Tabs, TabPanel, Card, Kpi, useGo, useQueryState, Link } from '../components/layout';
-import { Button, Status, Pill, LiveDot, KV, Empty, ErrorState, SkelCard, SkelKpis, Avatar, CopyField, Countdown, Sim, Meter, fillTone, Switch, label, IconButton } from '../components/ui';
+import { Button, Status, Pill, LiveDot, KV, Empty, ErrorState, SkelCard, SkelKpis, Avatar, CopyField, Countdown, Sim, Meter, fillTone, Switch, label, IconButton, Stepper, Segmented } from '../components/ui';
 import { Field, Input, Combobox, MultiSelect, Select, DateRangePicker, presetRange, type RangeState } from '../components/forms';
 import { Modal, MenuButton } from '../components/overlays';
 import { DataTable } from '../components/table';
 import { BarChart, SegBar, Ring, Gantt } from '../components/charts';
-import { inr, num, pct, date, dateTime, ago, dayMonth, time, downloadCSV, bytes } from '../lib/format';
+import { inr, num, pct, date, dateTime, ago, dayMonth, time, downloadCSV, bytes, plural } from '../lib/format';
 import { SlotsTab, InventoryTab } from './MachineSlots';
 import { AlertsView } from './Alerts';
 import { OrdersView } from './Sales';
@@ -71,7 +71,7 @@ function Overview({ d }: { d: MD }) {
       <Kpi featured label="Today's sales" icon={<IndianRupee size={15} />} value={today} prev={yday} fmt={v => inr(v, false)} spark={d.daily.map(x => x.sales)} onClick={() => go(`/machines/${m.machine_code}/sales`)} />
       <Kpi label="Orders (24 h)" icon={<Receipt size={15} />} value={st.orders24} fmt={num} note={`${inr(st.sales24, false)} revenue`} />
       <Kpi label="Dispense success (24 h)" icon={<Gauge size={15} />} value={st.success24 * 100} fmt={v => `${v.toFixed(1)}%`} note={st.orders24 ? `${st.faulty} faulty slots` : 'No orders yet'} onClick={() => go(`/machines/${m.machine_code}/alerts`)} />
-      <Kpi label="Stock level" icon={<Package size={15} />} value={st.fill * 100} fmt={v => `${v.toFixed(0)}%`} note={`${num(st.qty)} / ${num(st.cap)} units · ${inr(st.value, false)}`} onClick={() => go(`/machines/${m.machine_code}/inventory`)} />
+      <Kpi label="Stock level" icon={<Package size={15} />} value={st.fill * 100} fmt={v => `${v.toFixed(0)}%`} note={`${num(st.qty)} / ${plural(st.cap, 'units')} · ${inr(st.value, false)}`} onClick={() => go(`/machines/${m.machine_code}/inventory`)} />
     </div>
     <div className="grid g-2-1">
       <Card title="Sales — last 7 days"><BarChart data={d.daily.map(x => ({ label: dayMonth(x.day), values: [x.sales] }))} fmt={v => inr(v, false)} height={220} /></Card>
@@ -154,6 +154,7 @@ function Service({ d }: { d: MD }) {
       </div>
       {!allowed && <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>You don't have permission to run machine operations.</p>}
     </Card>
+    <SimulateSale d={d} />
     <Card title="Command history"><DataTable id="machine-commands" rows={d.commands} rowKey={c => c.id} cols={[
       { key: 'type', label: 'Command', render: c => <b>{commandLabel(c.command_type)}</b>, optional: false },
       { key: 'payload', label: 'Details', render: c => Object.keys(c.payload).length ? <span className="mono" style={{ fontSize: 12 }}>{Object.entries(c.payload).map(([k, v]) => `${k}: ${k === 'slot_id' ? L.slot(v as number).slot_code : v}`).join(', ')}</span> : '—' },
@@ -191,7 +192,7 @@ function Device({ d }: { d: MD }) {
       {p ? <div className="stack">
         {pinLive ? <div className="pinbox">{p.code.split('').map((c, i) => <span key={i}>{c}</span>)}</div> : <div className="pinbox" style={{ opacity: 0.4 }}>{'––––––'.split('').map((c, i) => <span key={i}>{c}</span>)}</div>}
         <KV rows={[['Status', <Status s={pinLive ? 'active' : p.status === 'active' ? 'expired' : p.status} />], ['Code', pinLive ? <CopyField value={p.code} label="PIN" /> : 'Not shown'], ['Expires', pinLive ? <Countdown to={p.expires_at} total={Date.parse(p.expires_at) - Date.parse(p.created_at)} /> : dateTime(p.expires_at)], ['Wrong attempts', `${p.failed_attempts} / 5`], ['Created by', `${L.user(p.created_by)?.full_name} · ${ago(p.created_at)}`]]} />
-        {pinLive && <div className="stack-sm"><span className="field__label">Demo: device enters PIN <Sim /></span><span className="row"><Input className="mono" style={{ maxWidth: 140 }} value={typed} onChange={e => setTyped(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label="PIN typed on device" /><Button size="sm" icon={<Smartphone size={15} />} onClick={async () => { const r = await simulatePairing(m.id, typed); toast(r.message, { tone: r.ok ? 'good' : 'bad' }); }}>Simulate pairing</Button></span></div>}
+        {pinLive && <div className="stack-sm"><span className="field__label">Simulate the screen entering a PIN <Sim /></span><span className="row"><Input className="mono" style={{ maxWidth: 140 }} value={typed} onChange={e => setTyped(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label="PIN typed on device" /><Button size="sm" icon={<Smartphone size={15} />} onClick={async () => { const r = await simulatePairing(m.id, typed); toast(r.message, { tone: r.ok ? 'good' : 'bad' }); }}>Simulate pairing</Button></span></div>}
       </div> : <Empty title="No PIN yet" text="Generate one to pair a screen." />}
     </Card>
     <Card title={<span className="row"><Smartphone size={18} />Paired device</span>} tools={d.device && <Button size="sm" variant="danger" icon={<Ban size={15} />} disabled={!allowed} onClick={async () => { if (await confirm({ title: `Revoke ${d.device!.device_uid}?`, text: 'The tablet stops working and a new PIN is generated for the replacement.', danger: true, confirmLabel: 'Revoke' })) run(() => revokeDevice(m.id), 'Device revoked · new PIN generated'); }}>Revoke</Button>}>
@@ -258,4 +259,18 @@ function EditMachine({ d, open, onClose }: { d: MD; open: boolean; onClose: () =
       <Field label="Refill window"><span className="row"><Input type="time" value={v.refill_window_start} onChange={e => set('refill_window_start', e.target.value)} aria-label="Refill start" /><Input type="time" value={v.refill_window_end} onChange={e => set('refill_window_end', e.target.value)} aria-label="Refill end" /></span></Field>
     </div></div>
   </Modal>;
+}
+
+/** Simulated kiosk sale: lets a tester create orders without a real machine (labelled; see REQUIREMENT_GAPS E-19). */
+function SimulateSale({ d }: { d: MD }) {
+  const run = useAction(); const [slot, setSlot] = useState<number | null>(null); const [qty, setQty] = useState(1); const [res, setRes] = useState<'success' | 'failed' | 'unknown'>('success');
+  const s = d.slots.find(x => x.id === slot); const ready = d.m.status === 'active';
+  return <Card title={<span className="row"><Receipt size={18} />Simulate a sale</span>} sub={<>Creates a paid UPI order from one slot so you can test stock, refunds, alerts and reports. <Sim /></>}>
+    {!ready ? <p className="muted">The machine must be <b>Active</b> to sell — pair its screen in Device & pairing first.</p> : <div className="row row--wrap" style={{ alignItems: 'flex-end' }}>
+      <div style={{ width: 280 }}><Field label="Slot"><Combobox value={slot} onChange={x => { setSlot(x); setQty(1); }} options={d.slots.filter(x => x.product_id && x.quantity_on_hand > 0).map(x => ({ value: x.id, label: `${x.slot_code} · ${x.product?.name}`, sub: `${x.quantity_on_hand} in stock · ${inr(x.selling_price_paise)}` }))} placeholder="Slots with stock" emptyText="No slot has stock — load products in Live inventory" /></Field></div>
+      <Field label="Quantity"><Stepper value={qty} onChange={setQty} min={1} max={Math.max(1, Math.min(5, s?.quantity_on_hand ?? 1))} label="Quantity" /></Field>
+      <Field label="Dispense result"><Segmented label="Dispense result" value={res} onChange={setRes} options={[{ value: 'success', label: 'Success' }, { value: 'failed', label: 'Stuck' }, { value: 'unknown', label: 'Unknown' }]} /></Field>
+      <Button variant="primary" disabled={!slot} onClick={() => run(() => simulateSale(d.m.id, slot!, qty, res), o => `Order ${o.order_no} · ${inr(o.total_paise)}${res === 'failed' ? ' · auto refund started' : res === 'unknown' ? ' · sent to review queue' : ''}`)}>Simulate sale</Button>
+    </div>}
+  </Card>;
 }

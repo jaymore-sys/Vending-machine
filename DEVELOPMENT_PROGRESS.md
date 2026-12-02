@@ -1,6 +1,6 @@
 # DEVELOPMENT_PROGRESS.md
 
-## Current status: **Prototype built and deployed — ready for review** (2 Dec 2026)
+## Current status: **Prototype deployed — empty start, data saved in the browser** (2 Dec 2026)
 
 | Phase | Status | Notes |
 |---|---|---|
@@ -32,3 +32,7 @@
   - QA: `tsc -b` + `vite build` clean; Playwright sweep of every route with no console errors; end-to-end workflow script passes. Fixed overlay layering (dropdowns, tooltips, palette and toasts now work above open dialogs).
   - Deploy: Node.js build deploy failed (API can't reach the GitHub installation), so `npm run site` publishes the build to the repo root for the existing static auto-deploy. New assumptions E-9 … E-18 in REQUIREMENT_GAPS.
   - Known limits: copy strings not yet extracted for i18n; main bundle ~650 kB (207 kB gzip) because the demo seed and GSAP load up front; mock data resets on reload.
+- **2 Dec 2026** — Removed all generated sample data (user decision: start empty, keep my input). Only setup lists and one Administrator ship; data persists in localStorage with a reset in System settings. Added a Get started checklist, a labelled "Simulate a sale" action and event-driven alerts (E-17, E-19 … E-21). Login now takes any saved account instead of demo role cards.
+  - UI audit and fixes: sidebar menu now scrolls on its own with the account card pinned and the active item kept in view (fixed menu items squashing in the 1024 rail); filter-bar controls unified at 38 px; Reports category switcher scrolls on phones; KPI cards top-aligned; empty states no longer show 0 % deltas, flat sparklines or a 100 % donut; gap codes (G-xx) and schema wording removed from on-screen text; singular / plural counts.
+  - Loading and motion: boot screen while the app loads; page code prefetched when idle so pages open without a skeleton flash; page entrance runs when the page itself mounts (not on the loading placeholder); route progress bar; first page after sign-in waits for the shell intro; sidebar marker re-measured after the intro.
+  - Checks: type check and build clean; error sweep of every page with empty data at 1440 / 1024 / 768 / 390; size and overflow audit clean; first-run walkthrough (warehouse → … → simulated sale → reload) passes and data survives reload.
