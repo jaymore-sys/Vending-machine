@@ -17,7 +17,7 @@ In scope: dashboard UI/UX, frontend (React + Vite + TypeScript), page features, 
 Out of scope: database, backend, API integration, payment gateway, hardware integration, final branding (logo, brand colours).
 
 ## Rules
-1. **Plan first.** Don't write application code until the plan in `docs/plan/` is approved. *(Status: awaiting approval.)*
+1. **Plan first.** Don't write application code until the plan in `docs/plan/` is approved. *(Status: approved 2 Dec 2026; prototype built.)*
 2. **No skipped features.** Every feature in PAGE_DESIGN_MAPPING must be built or listed as held in REQUIREMENT_GAPS. Don't add features from the templates that aren't approved (no wallets, invoices, CRM deals, AI panel unless approved).
 3. **Functional, not decorative.** Every visible control works against mock data: filters filter, search searches, sort sorts, pagination pages, forms validate, overlays open and close, charts react to filters.
 4. **Mock data is centralised** in `src/data/` behind `api.ts`, typed after the schema (snake_case, money in paise, UTC timestamps). Components never import seed data directly.
@@ -33,4 +33,4 @@ Out of scope: database, backend, API integration, payment gateway, hardware inte
 14. **Locale.** ₹ with en-IN grouping, Asia/Kolkata time, English copy kept in one place.
 
 ## Commands (once the app exists)
-`cd app && npm install` · `npm run dev` · `npm run build` · `npm run test` (unit) · `npm run e2e` (Playwright smoke, pass `--trace off`).
+`cd app && npm install` · `npm run dev` · `npm run build` · `npm run site` (build and copy to the repo root for the static Hostinger deploy — run before pushing UI changes). Unit / e2e test scripts are not set up yet.
