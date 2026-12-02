@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>VendTech24 — Dashboard prototype</title>
+    <script>
+      // Apply saved theme / motion before first paint (no flash).
+      try {
+        var p = JSON.parse(localStorage.getItem('vt24:prefs') || '{}');
+        var th = p.theme === 'dark' || p.theme === 'light' ? p.theme : (matchMedia('(prefers-color-scheme: dark)').matches && p.theme === 'system' ? 'dark' : 'light');
+        document.documentElement.dataset.theme = th;
+        if (p.reduceMotion) document.documentElement.dataset.motion = 'reduced';
+        if (p.rail) document.documentElement.classList.add('is-rail');
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

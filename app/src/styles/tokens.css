@@ -1,0 +1,33 @@
+/* VendTech24 design tokens — TEMPORARY palette (MASTER_DESIGN §2). Replace at the branding phase; components use tokens only. */
+:root{
+  --font:"Plus Jakarta Sans Variable",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --ts:1;
+  --fs-2xs:calc(11px*var(--ts)); --fs-xs:calc(12px*var(--ts)); --fs-sm:calc(13px*var(--ts));
+  --fs-md:calc(14px*var(--ts)); --fs-lg:calc(16px*var(--ts)); --fs-xl:calc(18px*var(--ts));
+  --fs-2xl:calc(22px*var(--ts)); --fs-kpi:calc(26px*var(--ts)); --fs-display:calc(32px*var(--ts));
+  --r-lg:16px; --r-md:12px; --r-sm:9px; --r-pop:14px; --r-modal:22px;
+  --gap:16px; --pad:20px; --row-h:52px; --top-h:68px; --side-w:264px; --rail-w:80px; --content-max:1600px;
+  --ease-out:cubic-bezier(.22,1,.36,1); --spring:cubic-bezier(.34,1.56,.64,1);
+
+  --bg:#eceee8; --side:#fbfbf8; --panel:#f4f5f0; --card:#fdfdfa; --card-2:#f2f4ee; --card-3:#15201c0a;
+  --line:#15201c14; --line-2:#15201c26; --ink:#15201c; --ink-2:#47534d; --muted:#66726c;
+  --accent:#1d4b40; --accent-hi:#24594c; --on-accent:#f3f6ef; --accent-text:#1d4b40; --accent-tint:#e3ece8;
+  --highlight:#c9ec5e; --on-highlight:#123229; --primary-btn:#15201c; --primary-btn-hi:#26332e; --on-primary-btn:#f3f6ef;
+  --good:#1d7f52; --good-soft:#dcf2e5; --warn:#8a5a00; --warn-soft:#fcf0d4; --bad:#b8391f; --bad-soft:#fde6de; --info:#23649a; --info-soft:#e2eff7;
+  --s1:#1d4b40; --s2:#3fae86; --s3:#c9ec5e; --s4:#f2b33d; --s5:#ec6a4c; --s6:#5d9cc4; --bar:#e1e4dc; --bar-hi:#d3d7cd;
+  --shadow:0 1px 2px #15201c0a,0 8px 24px -12px #15201c1f; --shadow-lg:0 24px 60px -20px #15201c52;
+  --scrim:#15201c66; --glass:color-mix(in srgb,var(--side) 86%,transparent);
+  color-scheme:light;
+}
+[data-theme=dark]{
+  --bg:#0c0c0d; --side:#0c0c0d; --panel:#141415; --card:#1d1d20; --card-2:#27272a; --card-3:#ffffff0e;
+  --line:#fffaf013; --line-2:#fffaf026; --ink:#f3f1ee; --ink-2:#d2cfca; --muted:#a29e98;
+  --accent:#3fae86; --accent-hi:#4cc297; --on-accent:#0c0c0d; --accent-text:#5bd19d; --accent-tint:#16302a;
+  --primary-btn:#f3f1ee; --primary-btn-hi:#ffffff; --on-primary-btn:#141415;
+  --good:#5bd193; --good-soft:#5bd19321; --warn:#e9c25a; --warn-soft:#e9c25a21; --bad:#ff7f86; --bad-soft:#ff7f861f; --info:#7dbbea; --info-soft:#7dbbea21;
+  --s1:#3fae86; --s2:#7ee0c3; --bar:#343438; --bar-hi:#424247;
+  --shadow:0 1px 2px #00000059,0 16px 30px -20px #000c; --shadow-lg:0 2px 8px #00000073,0 34px 70px -26px #000000d9;
+  --scrim:#05050699;
+  color-scheme:dark;
+}
+@media (prefers-contrast:more){:root{--line:#15201c40;--line-2:#15201c80;--muted:var(--ink-2)}[data-theme=dark]{--line:#fffaf050;--line-2:#fffaf099}}
