@@ -25,3 +25,4 @@
 
 ## Log
 - **2 Dec 2026** — Read the three requirement documents and both template specs; produced the planning set. No application code written (per rule 1).
+- **2 Dec 2026** — Hostinger auto-deploy connected: branch `claude/adoring-planck-4p9n6e` → `magnetic-darkblue-hedgehog-42.hostingersite.com` (static, document root). Added a root `.htaccess` (blocks `docs/`, `downloads/`, `app/`, `.md/.pdf/.docx/.zip/...`) and a placeholder `index.html`; verified 404 / 403 on internal paths. **Phase 0 action (needs approval):** switch the site to a Node.js build deploy (Vite, root `app/`, output `dist/`) so only the compiled dashboard is served.
