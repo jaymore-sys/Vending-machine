@@ -1,0 +1,36 @@
+# CLAUDE.md — VendTech24 dashboard development rules
+
+VendTech24 is a vending-machine management SaaS. This repository currently holds the **frontend dashboard prototype** work.
+
+## Source of truth (read before any work)
+| What | Where |
+|---|---|
+| Features (WHAT) | `docs/requirements/VendTech24_Feature_Reference.pdf` |
+| Data model and decisions | `docs/requirements/VM_Database_Schema.md` (+ .docx) |
+| Workflows (HOW it behaves) | `docs/requirements/VM_Project_Workflow.md` (+ .docx) |
+| Look and motion references | `docs/vendtech24-spec/` (Template A, Kovra) · `docs/sprig-spec/` (Template B, Sprig) |
+| Approved plan | `docs/plan/` — MASTER_DESIGN, MASTER_ANIMATIONS, MASTER_COMPONENTS, PAGE_DESIGN_MAPPING, WORKFLOW_MAPPING, DEVELOPMENT_PLAN, REQUIREMENT_GAPS |
+| Progress | `DEVELOPMENT_PROGRESS.md` (update it at the end of every work session) |
+
+## Current scope
+In scope: dashboard UI/UX, frontend (React + Vite + TypeScript), page features, business workflows against **mock data**, components, design consistency, animations and micro-interactions.
+Out of scope: database, backend, API integration, payment gateway, hardware integration, final branding (logo, brand colours).
+
+## Rules
+1. **Plan first.** Don't write application code until the plan in `docs/plan/` is approved. *(Status: awaiting approval.)*
+2. **No skipped features.** Every feature in PAGE_DESIGN_MAPPING must be built or listed as held in REQUIREMENT_GAPS. Don't add features from the templates that aren't approved (no wallets, invoices, CRM deals, AI panel unless approved).
+3. **Functional, not decorative.** Every visible control works against mock data: filters filter, search searches, sort sorts, pagination pages, forms validate, overlays open and close, charts react to filters.
+4. **Mock data is centralised** in `src/data/` behind `api.ts`, typed after the schema (snake_case, money in paise, UTC timestamps). Components never import seed data directly.
+5. **Simulated means labelled.** Anything that would need the backend, a device, email or a payment gateway uses `SimulatedBadge` and must never claim a real effect.
+6. **Tokens only.** No colour, radius, shadow, font-size or spacing literals in components; use `src/styles/tokens.css`. Branding is temporary and must stay swappable.
+7. **Motion through the motion system.** Use `src/motion/` primitives and IDs from MASTER_ANIMATIONS (P / S / M / C / D). No ad-hoc durations or eases. Respect reduced motion (`t()` wrapper). Don't downgrade a GSAP reference interaction to a generic CSS fade.
+8. **Template IP.** Re-implement from the measured specs; never copy template source, icons, logos, names, images or copy text (both templates are "All rights reserved").
+9. **Consistency.** One component per pattern (one table, one modal, one date picker). Extend variants instead of forking.
+10. **Accessibility.** Keyboard reachable, visible focus, `aria-*` on custom controls, status never colour-only, charts with text alternatives, WCAG AA contrast.
+11. **Responsive.** Check 1440 / 1024 / 768 / 390 for every page you touch.
+12. **Assumptions are written down** in REQUIREMENT_GAPS.md (section E) or the progress log; unknown competitor behaviour isn't invented silently.
+13. **Minimal dependencies.** Approved list in DEVELOPMENT_PLAN §3; ask before adding anything else.
+14. **Locale.** ₹ with en-IN grouping, Asia/Kolkata time, English copy kept in one place.
+
+## Commands (once the app exists)
+`cd app && npm install` · `npm run dev` · `npm run build` · `npm run test` (unit) · `npm run e2e` (Playwright smoke, pass `--trace off`).

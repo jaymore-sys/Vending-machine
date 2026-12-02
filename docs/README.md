@@ -10,3 +10,7 @@ Two Code and Chill dashboard templates, measured and documented for re-implement
 Both share the same method (runtime GSAP tween logging + shipped CSS), the same evidence tags ([M] / [O] / [E] / [—]), and the same licence note: build original code from the measurements, and don't copy template source, branding or data.
 
 **Combining them:** Kovra's shell and motion system (route transitions, sliding indicators, themes) pairs well with Sprig's operational widgets (Kanban board, calendar day view, locations map, report builder, workflows) for a vending-fleet product. See each spec's `PAGES.md` for the VendTech24 mapping.
+
+## VendTech24 dashboard planning
+- [requirements/](requirements/) — feature reference PDF, database schema and project workflow (originals + markdown).
+- [plan/](plan/) — unified design system, motion spec, components, page mapping, workflow mapping, development plan and requirement gaps (**awaiting approval**).

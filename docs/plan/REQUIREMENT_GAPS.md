@@ -1,0 +1,76 @@
+# REQUIREMENT_GAPS.md — missing references, conflicts, assumptions, decisions needing approval
+
+Status: **open — please answer before Phase 1.** Each item has a **recommendation**, which is the default I'll use if you approve the plan without changes. Reply with item numbers to override, e.g. "G-04: B, G-22: ember".
+
+Sources: **PDF** feature reference (competitor-derived; its own "Unverified / Inferred" labels are respected) · **SCH** database schema v1 · **WF** project workflow · **K / S** template specs.
+
+---
+
+## A. Scope conflicts (PDF features vs schema "Not included now")
+
+| ID | Item | Conflict | Options | Recommendation |
+|---|---|---|---|---|
+| G-01 | Promotions, discounts, Vendekin points, loyalty-points report | PDF §10 shows them; SCH: "Not included now: Offers" | A hold · B build UI only with mock data | **A — hold.** Add later as new tables (SCH §12) |
+| G-02 | Cash orders view | PDF §07; SCH excludes cash / offline sales, payments are UPI only | A hold · B build empty view | **A — hold** |
+| G-03 | Consumer feedback report | PDF §06; no feedback data in SCH | A hold · B mock | **A — hold** |
+| G-05 | Suppliers, purchase orders, default supplier, Stock In / Out / Issued / Returns sub-tabs | PDF §09; SCH: "No suppliers or purchase orders"; WF uses a simple **Stock In** | A hold, keep the simple receipt (P16) · B build PO UI | **A — hold**; P16 covers WF §3 step 2 |
+| G-07 | Service tickets | PDF §11; SCH "Not included now" | A hold · B mock | **A — hold**; alerts (P02) cover machine problems |
+| G-11 | Payouts (settlement) | PDF §11 shows only empty states; SCH has no payout table | A hold · B read-only mock | **A — hold**; P22 shows payment reconciliation from SCH |
+| G-20 | Release updates (What's new), Request a feature | PDF §11; vendor-facing; SCH has only machine app releases | A hold · B static changelog page | **A — hold** (P28 covers machine app releases) |
+
+## B. Label, status and field conflicts
+
+| ID | Item | Conflict | Recommendation |
+|---|---|---|---|
+| G-04 | **Machine status tabs** | vNetra: All / Active / Inactive / Uplifted / Blocked · Wendor: All / Running / Offline / Not Activated · SCH: status `new, active, maintenance, out_of_service, retired` + connectivity `online, offline` | **Use the schema values** as tabs (All, Active, New, Maintenance, Out of service, Retired) plus Online / Offline chips. "Suspend" maps to `out_of_service`. Confirm the mapping for "Uplifted" and "Blocked" |
+| G-06 | **Wendor "Update Inventory" (direct slot quantity edits, required "Select Stock Location")** | SCH: stock path is warehouse → refiller → slot; manual slot corrections need a reason and approver | Live-inventory edits create **either** a dashboard refill (stock location = warehouse or refiller → ledger ISSUE / REFILL) **or** an adjustment request (reason + approval). Please confirm which roles may load directly from the dashboard |
+| G-08 | vNetra machine fields: custom QR code, area code, tag ID, Retrobox / Bluetooth / MAC, payment gateway tab, customizations tab (category sorting, browser access URL, display mode), GSTIN, par level, operator convenience fees, mandatory expiry during refill, inventory check | Not in SCH | **Hold.** Show only schema fields. Tell us which of these VendTech24 needs |
+| G-09 | Product fields: HSN, tax / price without tax, sub-categories, variants, "add to supplier offering", food icon, preparation flag, food-assistance flag | Not in SCH (brand, category, size, uom, barcode, shelf life, MRP, default price, popular, threshold only) | **Schema fields only**; hold the rest |
+| G-10 | "Adjust re-order level" (per warehouse in vNetra) | SCH has `products.low_stock_threshold` (global, per product) | Edit the **product-level threshold** from P15; per-warehouse levels need a schema change |
+| G-12 | Tax and COGS report templates (product tax details, tax logs, COGS) | No tax rates in SCH; COGS needs unit cost (only optional `unit_cost_paise` on receipts / ledger) | Show the templates as **"Requires tax setup"** (disabled with a tooltip); COGS computed from receipt unit cost where present |
+| G-13 | **Roles, permissions and user fields** | PDF has designations, supervisor, reporting manager, username, languages, custom roles; SCH has 4 fixed roles + permissions; "supervisor" appears in filters and reports | Use the **4 SCH roles**; "Supervisor" filters become **"Assigned user"**; hold designations, reporting manager, username and languages; custom roles UI shown but disabled ("later") |
+| G-19 | **Pairing PIN expiry** | WF: "expires after a set time (for example 24 hours)"; SCH: "Expires after a few minutes" | Configurable in P29; **default 24 h** (WF), with a note |
+| G-25 | vNetra "Generate QR labels" (machine QR series) | SCH has `machine_code` but no QR label entity; payment QR is per order | **Hold**; if needed, a printable label (code + QR of machine_code) is small to add |
+
+## C. Missing references and undefined behaviour
+
+| ID | Item | Gap | Assumption / recommendation |
+|---|---|---|---|
+| G-14 | KPI formulas (PDF verification note: inconsistent date scopes) | Sales, ADOV, ADPV, revenue per transaction, success rate are not defined | Proposed: **Total sales** = Σ captured payments − processed refunds in range; **Transactions** = completed + partially completed orders; **Avg order value** = sales / transactions; **Avg daily product value** = sales / units sold / days [A]; **Revenue per transaction** = same as AOV (merge?) [A]; **Success rate** = successful dispense units / attempted units. One date scope for every widget |
+| G-15 | Wendor "Show Filters" on Overview | options never captured | Warehouse, machine group, location filters |
+| G-16 | Wendor "Today's Insights" | destination unverified | Insights drawer with rule-based observations from mock data (low stock, offline > 1 h, expiring batches, best and worst machine). Approve, or hold |
+| G-17 | Top payment methods | SCH supports UPI only | Show the UPI share and "Other methods not enabled" |
+| G-18 | **Map view** (SCH "for the map view") | no map provider or base geometry chosen | **Self-contained India dotted SVG map** (public-domain Natural Earth outline, pre-rendered dots) — no map API, no keys. A street-level map (Leaflet + OSM) can come later |
+| G-21 | AI assistant (Wendor "Ask Assistant", Sprig Ask AI panel) | AI is backend / LLM work; feature unverified in PDF | **Hold.** If wanted, a UI-only panel with canned answers can be built and clearly marked Simulated |
+| G-30 | **Figma screens** listed in WF §1 "Agree the design" | not supplied | These planning docs + the template references act as the design source. Share Figma if it exists |
+| G-31 | **API list** (WF §1) | not supplied | Mock services follow the **schema column names**, money in paise, UTC timestamps (SCH conventions), behind one `src/data/api.ts` interface so endpoints can be swapped |
+| G-32 | Template source code ("any authorized source code") | none supplied; both templates are licensed commercial products ("All rights reserved") | **Re-implement from our measured specs only.** No template code, assets, icons, names or copy are copied. If you buy the licences, tell us and we can consult the source for exact parity |
+| G-33 | Notification channels (email / SMS / push) for alerts | not specified | In-app only (bell + Alerts page) |
+| G-34 | Languages / i18n | vNetra shows "Select languages" | **English only**, but strings are kept in one place so i18n can be added |
+| G-35 | Mock data volume | not specified | 3 warehouses, 12 locations (5 types), 48 machines (3 models), 80 products, 12 categories, 25 brands, 30 users, ~6,000 orders over 90 days, ~150 refill tasks, ~120 alerts — enough for pagination, charts and filters |
+| G-36 | Live data refresh | not specified | Simulated polling every 30 s on Dashboard, Alerts and Machine detail (toggleable); no WebSockets |
+
+## D. Design decisions needing approval
+
+| ID | Decision | Options | Recommendation |
+|---|---|---|---|
+| G-22 | **Default theme and temporary accent** | Light pine / lime (Sprig) · Dark ember (Kovra) · Light ember | **Light default + dark available; pine / lime temporary accent** (MASTER_DESIGN §2) |
+| G-23 | **Font** | Plus Jakarta Sans · Urbanist · Inter | **Plus Jakarta Sans Variable** (self-hosted) |
+| G-24 | **Scroll-based effects** | Neither template has scroll-reveal (verified). Brief lists "scroll-based effects" | Only top-bar elevation on scroll and phone tab-bar hide. No scroll-reveal on data pages (it delays information) |
+| G-26 | Language | JS · **TypeScript** | **TypeScript** (shapes match the schema; safer API swap) |
+| G-27 | Router / libraries | see DEVELOPMENT_PLAN §3 | React Router 7, gsap + @gsap/react, lucide-react, @fontsource-variable/plus-jakarta-sans. Custom tables, charts and forms (no heavy UI kit) |
+| G-28 | Locale | — | `en-IN` numbers (lakh / crore grouping), ₹, **Asia/Kolkata** times, dates "24 Nov 2026" |
+| G-29 | Refiller experience | Refillers use the dashboard on phones? | **Yes:** phone tab bar (Home, Tasks, Machines, Stock, Menu) for the Refiller role, plus a mobile-first task drawer |
+| G-37 | Demo role switcher | needed to show role scoping | Visible in dev builds only (top-bar menu "View as…") |
+| G-38 | "Reduce motion" user toggle | brief requires reduced-motion accessibility | Follow the OS setting + a Profile toggle |
+| G-39 | Preview hosting | not specified | Local `npm run dev`; optionally deploy a static preview build to your Hostinger site later (needs your go-ahead) |
+
+## E. Assumptions recorded (no approval needed unless you disagree)
+1. Money is stored and passed in **paise** (integers), formatted only at display time (SCH).
+2. Times are stored as UTC ISO strings in mock data and shown in Asia/Kolkata (SCH + PDF).
+3. "Machine ID" in the PDF = `machine_code` (e.g. VM-0142); "Asset code" = `serial_number`.
+4. "Coil", "slot" and "tray position" all mean `machine_slots`; the UI says **Slot** (with "coil" in help text).
+5. Every action that needs a real device, email or payment gateway is marked Simulated and never claims real effect.
+6. Records are never hard-deleted; "delete" means **deactivate** (SCH convention).
+7. Audit entries are generated for every create / update in the mock layer (SCH audit_logs).
+8. Unknown competitor destinations (PDF "Unverified") are not invented; where a destination is needed, the chosen behaviour is written down here.
