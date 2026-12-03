@@ -1,6 +1,6 @@
 import { StrictMode, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createHashRouter, RouterProvider, Navigate } from 'react-router';
+import { createBrowserRouter, RouterProvider, Navigate } from 'react-router';
 import '@fontsource-variable/plus-jakarta-sans';
 import './styles/tokens.css';
 import './styles/app.css';
@@ -8,7 +8,7 @@ import { AppProvider, useApp } from './state/app';
 import { Shell, homeFor } from './components/layout';
 import Login from './pages/Login';
 
-// Hash routing keeps deep links working on static hosting without server rewrites.
+// Browser routing with clean paths; the root .htaccess sends unknown paths to index.html on the static host.
 // Lazy page that renders synchronously once its chunk is in memory (React.lazy alone always suspends on first use).
 const preloads: (() => Promise<unknown>)[] = [];
 const P = <M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M) => {
@@ -33,7 +33,9 @@ const pages = {
 };
 function Home() { const { user } = useApp(); return <Navigate to={user ? homeFor(user.role) : '/login'} replace />; }
 const r = (path: string, C: React.ComponentType) => ({ path, Component: C });
-const router = createHashRouter([
+// Clean URLs (/login, /machines/VM-0001/overview). Old hash links (/#/login) are rewritten once on load.
+if (location.hash.startsWith('#/')) history.replaceState(null, '', location.hash.slice(1));
+const router = createBrowserRouter([
   { path: '/login', Component: Login },
   { path: '/', Component: Shell, children: [
     { index: true, Component: Home },
@@ -54,20 +56,19 @@ const router = createHashRouter([
 // Prefetch every page chunk while the browser is idle so navigation never waits on a download.
 const idle = (f: () => void) => ('requestIdleCallback' in window ? (window as Window & { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(f) : setTimeout(f, 800));
 idle(() => preloads.forEach(get => get().catch(() => {})));
-// 3D preloader (index.html #boot). First load of a browser session: let it fly in and vend one product (~2.7 s from page
-// start), then the camera dives through the glass (.is-exit) and the app zooms in behind it (html.vt-reveal).
-// Later loads and reduced motion: mount at once and fade the preloader out.
+// 3D preloader (index.html #boot) plays on every full page load: the machine flies in and vends one product (~2.9 s from
+// page start), then the camera dives through the glass (.is-exit) and the app zooms in behind it (html.vt-reveal).
+// Reduced motion: mount at once and fade the preloader out.
 const boot = document.getElementById('boot');
-const firstVisit = (() => { try { const seen = sessionStorage.getItem('vt24:booted'); sessionStorage.setItem('vt24:booted', '1'); return !seen; } catch { return false; } })();
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
 const mount = () => createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider><RouterProvider router={router} /></AppProvider></StrictMode>);
-if (firstVisit && !calm && boot) {
+if (!calm && boot) {
   setTimeout(() => {
     boot.classList.add('is-exit');
     setTimeout(() => { document.documentElement.classList.add('vt-reveal'); mount(); }, 550);
     setTimeout(() => boot.remove(), 1350);
     setTimeout(() => document.documentElement.classList.remove('vt-reveal'), 1700);
-  }, Math.max(0, 2700 - performance.now()));
+  }, Math.max(0, 2900 - performance.now()));
 } else {
   mount();
   requestAnimationFrame(() => { boot?.classList.add('is-quick'); setTimeout(() => boot?.remove(), 400); });

@@ -82,7 +82,7 @@ const GoCtx = createContext<(to: string, opts?: { replace?: boolean }) => void>(
 export const useGo = () => useContext(GoCtx);
 export function A_({ to, children, className, ...rest }: { to: string; children: ReactNode; className?: string } & Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, 'href'>) {
   const go = useGo();
-  return <a href={`#${to}`} className={className} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(to); }} {...rest}>{children}</a>;
+  return <a href={to} className={className} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(to); }} {...rest}>{children}</a>;
 }
 export { A_ as Link };
 
