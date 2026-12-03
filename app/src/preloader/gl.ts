@@ -1,13 +1,18 @@
 // WebGL preloader (three.js): a modelled vending machine with drinkvalencia.com's real can models, lit by an environment
-// map. A can is selected on the keypad, its coil turns one full revolution, the front can tips off the tray and tumbles into
-// the pickup bin (small rigid-body step: gravity, bounces off glass / walls, settles on its side). The camera then flies to
-// the Valencia logo on the header sign and stops with the logo centred at exactly `logoWidth()` px, where main.tsx cuts to
-// the #boot-logo <img> and reveals the app. Scene units are metres; the machine stands on y = 0, door front at z = 0.
+// map, telling what VendTech24 does in four beats (captioned in #boot .s):
+//   1 online   — the machine powers up (lights flicker on), the display boots, its antenna pings
+//   2 payment  — B, 2 on the keypad; a phone scans the UPI QR; the display says PAID
+//   3 dispense — coil B2 turns one revolution; the front can pivots off the tray and tumbles into the bin (small rigid-body
+//                step: gravity, bounces off glass / walls, settles on its side)
+//   4 synced   — the sale streams up from the display to the antenna as data, and the camera flies to the Valencia logo
+// The camera stops with the logo centred at exactly `logoWidth()` px, where main.tsx cuts to the #boot-logo <img> and
+// reveals the app. A click, tap or key press skips to the fly-in. Scene units are metres; the machine stands on y = 0, door front at z = 0.
 // Lazy chunk: only loaded when index.html's pre-paint script picked data-boot="gl" (WebGL2, enough memory / cores, no
 // reduced motion). main.tsx falls back to the CSS preloader if this throws or takes too long.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const FLAVOURS = ['bootea', 'ginger-ale', 'lime-leezure', 'roar-classic', 'titonic-classic'];
 const W = 0.96, H = 1.8, D = 0.86, DOOR = 0.045;                 // cabinet; door slab thickness
@@ -18,11 +23,13 @@ const COLS = [0, 1, 2, 3, 4].map(i => WX0 + 0.064 + i * 0.128);
 const Z_FRONT = -0.2, PITCH = 0.112, TURNS = 5, COIL_R = 0.05, BACK_Z = -0.78;   // tray fronts leave a 17 cm drop channel
 const CAN_H = 0.165;
 const VEND = { r: 2, c: 1 };                                       // "B2"
+const LABEL_YAW = [5.2, 4.712, 4.712, 4.712, 4.712];               // per model: turn that puts the brand face to the front (measured)
+const NAMES = ['BooTea', 'Ginger Ale', 'Lime Leezure', 'Roar Classic', 'Titonic Classic'];
 const LOGO = { w: 0.46, x: 0, y: 1.69, z: 0.0035 };               // logo plane on the sign (texture aspect 960 × 334)
 const FLOOR_Y = 0.16, GLASS_Z = -0.03;
 const FOV = 30;
 // timeline (s)
-const T_KEY1 = 0.5, T_KEY2 = 0.78, T_COIL = 0.95, COIL_DUR = 1.05, T_EXIT = 2.6, EXIT_DUR = 1.45;
+const T_ON = 0.22, T_KEY1 = 0.8, T_KEY2 = 0.98, T_PHONE = 1.05, T_PAID = 1.55, T_PHONE_OUT = 1.85, T_COIL = 1.75, COIL_DUR = 0.95, T_SYNC = 2.85, T_EXIT = 3.35, EXIT_DUR = 1.45;
 
 const ease = { out3: (t: number) => 1 - (1 - t) ** 3, inOut3: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2), inOut2: (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2) };
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
@@ -45,7 +52,7 @@ function rrShape<T extends THREE.Path>(x0: number, y0: number, x1: number, y1: n
 
 class Helix extends THREE.Curve<THREE.Vector3> {
   constructor() { super(); }
-  getPoint(t: number, out = new THREE.Vector3()) { const a = t * TURNS * Math.PI * 2; return out.set(COIL_R * Math.sin(a), -COIL_R * Math.cos(a), -t * TURNS * PITCH); }
+  getPoint(t: number, out = new THREE.Vector3()) { const a = t * TURNS * Math.PI * 2; return out.set(-COIL_R * Math.sin(a), COIL_R * Math.cos(a), -t * TURNS * PITCH); }   // loop tops fall between cans, never through one
 }
 
 export type Show = { play: (logoWidth: () => number) => Promise<void>; dispose: () => void };
@@ -95,9 +102,9 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   const chrome = new THREE.MeshStandardMaterial({ color: '#e4e9e7', metalness: 1, roughness: 0.16 });
   const steel = new THREE.MeshStandardMaterial({ color: '#b9c0bd', metalness: 0.85, roughness: 0.32 });
   const wire = new THREE.MeshStandardMaterial({ color: '#dfe4e2', metalness: 1, roughness: 0.22 });
-  const wall = new THREE.MeshStandardMaterial({ color: '#eef1ef', roughness: 0.7, emissive: '#ffffff', emissiveIntensity: 0.16 });
+  const wall = new THREE.MeshStandardMaterial({ color: '#eef1ef', roughness: 0.7, emissive: '#ffffff', emissiveIntensity: 0 });
   const dark = new THREE.MeshStandardMaterial({ color: '#0c100f', roughness: 0.6 });
-  const led = new THREE.MeshBasicMaterial({ color: '#f4fffa', toneMapped: false });
+  const led = new THREE.MeshBasicMaterial({ color: '#202624', toneMapped: false }), LED_ON = new THREE.Color('#f4fffa'), LED_OFF = new THREE.Color('#202624');
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, parent: THREE.Object3D = scene) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
   const box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, mat: THREE.Material) => add(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
   const plane = (w: number, h: number, mat: THREE.Material, x: number, y: number, z: number) => add(new THREE.PlaneGeometry(w, h), mat, x, y, z);
@@ -155,7 +162,7 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   const slots: { f: number; m: THREE.Matrix4 }[] = [];
   const flavourAt = (r: number, c: number) => (c + r) % FLAVOURS.length;
   const canMatrix = (x: number, y: number, z: number, yaw: number) => new THREE.Matrix4().compose(v3.set(x, y + CAN_H / 2 + 0.001, z), q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, yaw), one);
-  TRAYS.forEach((y, r) => COLS.forEach((x, c) => { if (r === VEND.r && c === VEND.c) return; for (let k = 0; k < TURNS; k++) slots.push({ f: flavourAt(r, c), m: canMatrix(x, y, Z_FRONT - PITCH / 2 - k * PITCH, (rnd() - 0.5) * 0.7) }); }));
+  TRAYS.forEach((y, r) => COLS.forEach((x, c) => { if (r === VEND.r && c === VEND.c) return; for (let k = 0; k < TURNS; k++) slots.push({ f: flavourAt(r, c), m: canMatrix(x, y, Z_FRONT - PITCH / 2 - k * PITCH, LABEL_YAW[flavourAt(r, c)] + (rnd() - 0.5) * 0.12) }); }));
   cans.forEach((parts, f) => {
     const mine = slots.filter(s => s.f === f);
     for (const p of parts) {
@@ -164,9 +171,9 @@ export async function prepare(host: HTMLElement): Promise<Show> {
       scene.add(im);
     }
   });
-  const makeCan = (f: number) => { const g = new THREE.Group(); for (const p of cans[f]) { const m = new THREE.Mesh(p.geometry, p.material); m.matrixAutoUpdate = false; m.matrix.copy(p.matrix); g.add(m); } scene.add(g); return g; };
   const vf = flavourAt(VEND.r, VEND.c);
-  const column = Array.from({ length: TURNS }, (_, k) => { const g = makeCan(vf); g.position.set(COLS[VEND.c], TRAYS[VEND.r] + CAN_H / 2 + 0.001, Z_FRONT - PITCH / 2 - k * PITCH); g.rotation.y = (rnd() - 0.5) * 0.7; return g; });
+  const makeCan = (f: number) => { const g = new THREE.Group(); for (const p of cans[f]) { const m = new THREE.Mesh(p.geometry, p.material); m.matrixAutoUpdate = false; m.matrix.copy(p.matrix); g.add(m); } scene.add(g); return g; };
+    const column = Array.from({ length: TURNS }, (_, k) => { const g = makeCan(vf); g.position.set(COLS[VEND.c], TRAYS[VEND.r] + CAN_H / 2 + 0.001, Z_FRONT - PITCH / 2 - k * PITCH); g.rotation.y = LABEL_YAW[vf] + (rnd() - 0.5) * 0.12; return g; });
 
   // ---- glass, with a reflection streak that slides with the camera ----
   const glass = plane(iw, WY1 - WY0, new THREE.MeshPhysicalMaterial({ color: '#e8f6f1', metalness: 0, roughness: 0.04, transparent: true, opacity: 0.1, depthWrite: false, envMapIntensity: 2 }), icx, (WY0 + WY1) / 2, -0.024);
@@ -226,7 +233,7 @@ export async function prepare(host: HTMLElement): Promise<Show> {
     g.fillStyle = '#7dffb4'; g.font = '800 64px ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.shadowColor = '#7dffb4'; g.shadowBlur = 16; g.fillText(s, 192, 84); dispTex.needsUpdate = true;
   };
-  display('SELECT');
+  display('');
   plane(CX1 - CX0 - 0.04, 0.11, new THREE.MeshBasicMaterial({ map: dispTex, toneMapped: false }), (CX0 + CX1) / 2, 1.44, 0.003);
   const glowMat = new THREE.MeshBasicMaterial({ color: '#c9ec5e', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   const glow = plane(0.05, 0.038, glowMat, 0, 0, 0.0025);
@@ -242,6 +249,51 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   binTrim.holes.push(rrShape(BX0 + 0.002, BY0 + 0.002, BX1 - 0.002, BY1 - 0.002, 0.012, new THREE.Path()));
   add(new THREE.ExtrudeGeometry(binTrim, { depth: 0.004, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.002, bevelSegments: 2, curveSegments: 8 }), chrome);
   flap.renderOrder = 2;
+
+  // ---- phone (UPI payment at the QR) ----
+  const phoneCanvas = document.createElement('canvas'); phoneCanvas.width = 360; phoneCanvas.height = 740;
+  const phoneTex = new THREE.CanvasTexture(phoneCanvas); phoneTex.colorSpace = THREE.SRGBColorSpace; phoneTex.anisotropy = aniso;
+  const phoneScreen = (paid: boolean) => {
+    const g = phoneCanvas.getContext('2d')!;
+    g.fillStyle = '#f6f7f3'; g.fillRect(0, 0, 360, 740); g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#15201c'; g.font = '700 26px system-ui, sans-serif'; g.fillText('Paying VM-0001', 180, 150);
+    g.fillStyle = '#66726c'; g.font = '500 20px system-ui, sans-serif'; g.fillText('Valencia · slot B2', 180, 186);
+    g.fillStyle = '#15201c'; g.font = '800 72px system-ui, sans-serif'; g.fillText('₹40', 180, 300);
+    if (paid) {
+      g.fillStyle = '#2f7a63'; g.beginPath(); g.arc(180, 470, 64, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 14; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); g.moveTo(150, 472); g.lineTo(172, 494); g.lineTo(212, 448); g.stroke();
+      g.fillStyle = '#2f7a63'; g.font = '800 30px system-ui, sans-serif'; g.fillText('Paid via UPI', 180, 584);
+    } else {
+      g.strokeStyle = '#1d4b40'; g.lineWidth = 6; g.setLineDash([22, 14]); rr(g, 90, 400, 180, 180, 18); g.stroke(); g.setLineDash([]);
+      g.fillStyle = '#66726c'; g.font = '600 22px system-ui, sans-serif'; g.fillText('Scanning QR…', 180, 620);
+    }
+    phoneTex.needsUpdate = true;
+  };
+  phoneScreen(false);
+  const phone = new THREE.Group();
+  phone.add(new THREE.Mesh(new RoundedBoxGeometry(0.078, 0.16, 0.009, 4, 0.009), new THREE.MeshPhysicalMaterial({ color: '#1a1d1c', metalness: 0.6, roughness: 0.3, clearcoat: 1 })));
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.144), new THREE.MeshBasicMaterial({ map: phoneTex, toneMapped: false })); screen.position.z = 0.0047; phone.add(screen);
+  phone.visible = false; scene.add(phone);
+  const QR = new THREE.Vector3((CX0 + CX1) / 2, 0.79, 0.11), PHONE_FROM = new THREE.Vector3(0.75, 0.45, 0.5);
+
+  // ---- antenna, signal pings and the data stream (sale → cloud) ----
+  const ANT = new THREE.Vector3(0.36, H + 0.075, -0.3);
+  add(new THREE.CylinderGeometry(0.006, 0.009, 0.075, 10), paint, ANT.x, H + 0.0375, ANT.z);
+  const tipMat = new THREE.MeshBasicMaterial({ color: '#3a4441', toneMapped: false });
+  add(new THREE.SphereGeometry(0.011, 16, 12), tipMat, ANT.x, ANT.y, ANT.z);
+  const SIGNAL = new THREE.Color('#3fae86');   // reads on the light and the dark preloader background
+  const ringMats = [0, 1, 2].map(() => new THREE.MeshBasicMaterial({ color: SIGNAL, transparent: true, opacity: 0, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+  const rings = ringMats.map(m => { const r = add(new THREE.RingGeometry(0.9, 1, 48), m, ANT.x, ANT.y, ANT.z); r.renderOrder = 5; return r; });
+  const dotTex = canvasTex(64, 64, g => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.3, '#ffffffaa'); gr.addColorStop(1, '#ffffff00'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); });
+  const N_DOTS = 48, dotPos = new Float32Array(N_DOTS * 3), dotCol = new Float32Array(N_DOTS * 4);
+  const dotGeo = new THREE.BufferGeometry(); dotGeo.setAttribute('position', new THREE.BufferAttribute(dotPos, 3)); dotGeo.setAttribute('color', new THREE.BufferAttribute(dotCol, 4));
+  const dots = new THREE.Points(dotGeo, new THREE.PointsMaterial({ map: dotTex, size: 0.055, vertexColors: true, transparent: true, depthWrite: false, toneMapped: false }));
+  dots.frustumCulled = false; dots.renderOrder = 6; scene.add(dots);
+  const DATA_FROM = new THREE.Vector3((CX0 + CX1) / 2, 1.44, 0.02), DATA_CTRL = new THREE.Vector3(0.78, 1.98, 0.22), LIME = new THREE.Color('#c9ec5e');
+  const ping = (t: number, at: number) => ringMats.forEach((m, i) => {   // three rings leave the antenna tip, 0.14 s apart
+    const k = (t - at - i * 0.14) / 0.75, on = k > 0 && k < 1;
+    m.opacity = on ? (1 - k) * 0.9 : 0; rings[i].scale.setScalar(on ? 0.02 + k * 0.2 : 0.0001);
+  });
 
   // ---- side branding (visible in the three-quarter view) ----
   const sideTex = canvasTex(512, 1024, g => {
@@ -264,7 +316,21 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   // ---- camera framing ----
   const centre = new THREE.Vector3(0, 0.9, -D / 2);
   const fitR = () => { const t = Math.tan(THREE.MathUtils.degToRad(FOV / 2)); return Math.max(0.9 / 0.66 / t, 0.68 / (t * camera.aspect * 0.78)); };
-  const pose = (yaw: number, pitch: number, R: number, out: THREE.Vector3) => out.set(centre.x + R * Math.sin(yaw) * Math.cos(pitch), centre.y + R * Math.sin(pitch), centre.z + R * Math.cos(yaw) * Math.cos(pitch));
+  const pose = (c: THREE.Vector3, yaw: number, pitch: number, R: number, out: THREE.Vector3) => out.set(c.x + R * Math.sin(yaw) * Math.cos(pitch), c.y + R * Math.sin(pitch), c.z + R * Math.cos(yaw) * Math.cos(pitch));
+  // camera beats: [t, yaw, pitch, distance (× fit), look-at] — overview, the pay panel, the window and bin, then up toward the sign
+  const PANEL = new THREE.Vector3(0.3, 0.9, 0), WINDOW = new THREE.Vector3(-0.1, 0.78, -0.12), TOP = new THREE.Vector3(0.12, 1.4, -0.2);
+  const KEYS: [number, number, number, number, THREE.Vector3][] = [
+    [0, 0.98, 0.2, 1.5, centre], [0.75, 0.6, 0.1, 1, centre], [1.3, 0.34, 0.03, 0.34, PANEL], [1.8, 0.3, 0.04, 0.32, PANEL],
+    [2.35, 0.46, 0.06, 0.72, WINDOW], [2.8, 0.5, 0.08, 0.78, WINDOW], [3.35, 0.56, 0.16, 0.74, TOP],
+  ];
+  const cr = (p0: number, p1: number, p2: number, p3: number, u: number) => 0.5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u);
+  const camAt = (t: number, R: number, outPos: THREE.Vector3, outTgt: THREE.Vector3) => {   // Catmull-Rom through the beats: one continuous move
+    let i = 0; while (i < KEYS.length - 2 && t > KEYS[i + 1][0]) i++;
+    const a = KEYS[Math.max(0, i - 1)], b = KEYS[i], c = KEYS[i + 1], d = KEYS[Math.min(KEYS.length - 1, i + 2)];
+    const u = clamp01((t - b[0]) / (c[0] - b[0])), f = (k: 1 | 2 | 3) => cr(a[k], b[k], c[k], d[k], u);
+    outTgt.set(cr(a[4].x, b[4].x, c[4].x, d[4].x, u), cr(a[4].y, b[4].y, c[4].y, d[4].y, u), cr(a[4].z, b[4].z, c[4].z, d[4].z, u));
+    pose(outTgt, f(1), f(2), R * f(3), outPos);
+  };
 
   // ---- rigid can (vended) ----
   // phase 1 (tip): the can pivots forward on the tray's front edge under gravity; phase 2 (free): rigid body
@@ -298,16 +364,16 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   const freeze = Number(new URLSearchParams(location.search).get('boot-t')) || 0;   // QA: hold the show at this time (s)
   const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3(), exitFrom = { p: new THREE.Vector3(), t: new THREE.Vector3() };
   const p1 = new THREE.Vector3(), t1 = new THREE.Vector3(), ctrl = new THREE.Vector3();
-  let logoW = () => 300, exiting = false;
+  let logoW = () => 300, exiting = false, exitAt = T_EXIT, said = '', paid = false;
+  const cap = host.querySelector<HTMLElement>('.s'); cap?.setAttribute('aria-live', 'off');   // visual story; #boot's status label stays the announcement
+  const say = (s: string) => { if (s === said || !cap) return; said = s; cap.textContent = s; cap.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.16,1,.3,1)' }); };
   const vendCan = column[0];
   const update = (t: number) => {
     // camera: dolly-in with a slow orbit, then the fly-in to the logo
-    const R = fitR(), e = ease.out3(clamp01(t / 2.2));
-    const yaw = THREE.MathUtils.lerp(0.98, 0.52, e) - 0.03 * Math.max(0, t - 2.2), pitch = THREE.MathUtils.lerp(0.2, 0.08, e);
-    pose(yaw, pitch, R * THREE.MathUtils.lerp(1.5, 1, e), camPos); camTgt.copy(centre).setY(centre.y - 0.04);
-    if (t >= T_EXIT) {
+    camAt(t, fitR(), camPos, camTgt);
+    if (t >= exitAt) {
       if (!exiting) { exiting = true; exitFrom.p.copy(camPos); exitFrom.t.copy(camTgt); }
-      const k = clamp01((t - T_EXIT) / EXIT_DUR), e2 = ease.inOut3(k), eT = ease.inOut2(clamp01(k * 1.25));
+      const k = clamp01((t - exitAt) / EXIT_DUR), e2 = ease.inOut3(k), eT = ease.inOut2(clamp01(k * 1.25));
       const d = (LOGO.w * (canvas.clientHeight || innerHeight)) / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * logoW());
       t1.set(LOGO.x, LOGO.y, LOGO.z); p1.set(LOGO.x, LOGO.y, LOGO.z + d);
       ctrl.set(exitFrom.p.x * 0.25, (exitFrom.p.y + p1.y) / 2, Math.max(exitFrom.p.z * 0.85, p1.z + 0.6));
@@ -317,15 +383,33 @@ export async function prepare(host: HTMLElement): Promise<Show> {
     camera.position.copy(camPos); camera.lookAt(camTgt);
     (streakTex.offset as THREE.Vector2).x = -camera.position.x * 0.12 + 0.1;
 
-    // keypad + display
+    // 1 · online: lights flicker on, the display boots, the antenna pings
+    const pw = t < T_ON ? 0 : t < T_ON + 0.08 ? 0.7 : t < T_ON + 0.13 ? 0.15 : clamp01((t - T_ON - 0.13) / 0.25) * 0.3 + 0.7;
+    wall.emissiveIntensity = 0.16 * pw; lamp.intensity = 1.6 * pw; lamp2.intensity = 0.9 * pw; led.color.lerpColors(LED_OFF, LED_ON, pw);
+    tipMat.color.lerpColors(LED_OFF, LIME, t > 0.55 ? 0.6 + 0.4 * Math.cos((t - 0.55) * 7) : 0);
+    ping(t, 0.55); if (t > T_SYNC) ping(t, T_SYNC + 0.45);
+    // 2 · payment: B, 2 → phone scans the QR → PAID
     const kp = (at: number) => clamp01(1 - Math.abs(t - at - 0.09) / 0.12);
     const k1 = kp(T_KEY1), k2 = kp(T_KEY2), kr = keyRect(k2 > k1 ? 5 : 1);
     glow.position.set(kr.x + kr.w / 2, kr.y - kr.h / 2, 0.0025); glowMat.opacity = Math.max(k1, k2) * 0.9;
-    display(t < T_KEY1 ? 'SELECT' : t < T_KEY2 ? 'B_' : t < T_COIL ? 'B2' : t < T_COIL + COIL_DUR + 0.35 ? 'VENDING' : 'ENJOY!');
+    const ph = t < T_PHONE_OUT ? ease.out3(clamp01((t - T_PHONE) / 0.4)) : 1 - ease.inOut2(clamp01((t - T_PHONE_OUT) / 0.35));
+    phone.visible = ph > 0.001; phone.position.lerpVectors(PHONE_FROM, QR, ph);
+    phone.rotation.set(-0.12 * ph, -0.5 + 0.38 * ph, 0.25 * (1 - ph) - 0.06);
+    if (t >= T_PAID !== paid) phoneScreen((paid = t >= T_PAID));
+    display(t < T_ON + 0.15 ? '' : t < 0.5 ? 'VM-0001' : t < T_KEY1 ? 'ONLINE' : t < T_KEY2 ? 'B_' : t < T_PHONE + 0.2 ? 'B2 ₹40' : t < T_PAID ? 'SCAN UPI' : t < T_COIL ? 'PAID' : t < T_COIL + COIL_DUR + 0.25 ? 'VENDING' : 'ENJOY!');
+    say(t < T_KEY1 ? 'Machine VM-0001 is online' : t < T_PAID ? 'B2 selected · paying ₹40 by UPI' : t < T_SYNC ? `Paid · dispensing ${NAMES[vf]}` : 'Sale synced to your dashboard');
+    // 4 · synced: the sale streams from the display up to the antenna
+    for (let i = 0; i < N_DOTS; i++) {
+      const u = (t - T_SYNC - (i / N_DOTS) * 0.45) / 0.55, on = u > 0 && u < 1, w = on ? Math.sin(u * Math.PI) : 0, a = 1 - u;
+      v3.copy(DATA_FROM).multiplyScalar(a * a).addScaledVector(DATA_CTRL, 2 * a * u).addScaledVector(ANT, u * u);
+      dotPos.set([v3.x, v3.y, v3.z], i * 3); dotCol.set([SIGNAL.r, SIGNAL.g, SIGNAL.b, w], i * 4);
+    }
+    dotGeo.attributes.position.needsUpdate = true; dotGeo.attributes.color.needsUpdate = true;
+    rings.forEach(r => r.quaternion.copy(camera.quaternion));
 
     // coil turn: the column's cans advance one pitch; the front can leaves the tray and becomes a rigid body
     const cp = ease.inOut2(clamp01((t - T_COIL) / COIL_DUR));
-    vendCoil.rotation.z = -cp * Math.PI * 2;
+    vendCoil.rotation.z = cp * Math.PI * 2;
     column.forEach((g, k) => { if (k === 0 && body.on) return; g.position.z = Z_FRONT - PITCH / 2 - k * PITCH + cp * PITCH; });
     if (!body.on && vendCan.position.z > Z_FRONT + 0.004) {
       body.on = true; body.t = body.t0 = t;
@@ -366,12 +450,16 @@ export async function prepare(host: HTMLElement): Promise<Show> {
     const t0 = performance.now();
     canvas.classList.add('is-on');
     for (let s = 0; s < freeze; s += 1 / 60) update(s);   // QA hold: replay the timeline up to the held moment
-    let done = false;
+    let done = false, now = 0;
+    const skip = () => { if (now < exitAt) exitAt = now; };   // click / tap / key: fly to the logo from wherever the camera is
+    addEventListener('pointerdown', skip); addEventListener('keydown', skip);
     const tick = () => {
       if (!alive) return;
-      const t = freeze || (performance.now() - t0) / 1000;
+      const t = (now = freeze || (performance.now() - t0) / 1000);
       update(t); renderer.render(scene, camera);
-      if (!done && t >= T_EXIT + EXIT_DUR) { done = true; resolve(); return; }   // final frame (logo framed) stays on the canvas
+      if (!done && t >= exitAt + EXIT_DUR) {   // final frame (logo framed) stays on the canvas
+        done = true; removeEventListener('pointerdown', skip); removeEventListener('keydown', skip); resolve(); return;
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

@@ -107,7 +107,10 @@
       html[data-boot=gl] #boot .scene{display:none}
       #boot canvas.gl{position:fixed;left:0;top:0;width:100vw;height:100vh;opacity:0;transition:opacity .6s ease}
       #boot canvas.gl.is-on{opacity:1}
-      #boot.is-gl .s,#boot.is-gl .t{transition:opacity .4s ease;opacity:0}
+      #boot.is-gl .t{transition:opacity .4s ease;opacity:0} /* the caption tells the story (gl.ts); the bar gives way to the skip hint */
+      #boot .k{position:absolute;left:0;right:0;bottom:max(5vh,24px);text-align:center;font-size:11px;font-weight:500;letter-spacing:.02em;color:var(--muted);opacity:0;pointer-events:none}
+      #boot.is-gl .k{transition:opacity .6s ease .8s;opacity:.8}
+      #boot.is-gl .s{bottom:calc(max(5vh,24px) + 24px);left:50%;right:auto;translate:-50% 0;white-space:nowrap;color:var(--ink);font-size:13px;font-weight:650;padding:7px 16px;border-radius:999px;background:color-mix(in srgb,var(--vb) 88%,transparent);box-shadow:0 6px 24px -10px color-mix(in srgb,var(--shadow) 45%,transparent);backdrop-filter:blur(8px)}
       html.vt-brand-pending [data-brand-target]{visibility:hidden}
       
       /* app reveal after the dive: the shell zooms in from slightly large (transform + opacity only: compositor-friendly) */
@@ -174,6 +177,7 @@
         </div>
         <div class="s">Stocking the shelves…</div>
         <div class="t"><i></i></div>
+        <div class="k">Tap or press any key to skip</div>
       </div>
     </div>
     <img id="boot-logo" src="/brand/valencia-nutrition@2x.webp" alt="" width="480" height="167" decoding="sync">
