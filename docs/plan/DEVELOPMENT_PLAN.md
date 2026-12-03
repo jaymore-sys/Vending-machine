@@ -42,6 +42,7 @@ vendtech24-dashboard/            (new app folder in this repo: /app)
 | `react-router` 7 | nested routes, lazy pages, URL-driven tabs / drawers | hand-rolled router (both templates did, but URL-driven tabs, drawers and guards are cheaper with the library) |
 | `gsap`, `@gsap/react` | template motion parity (both templates use GSAP 3.15), Flip for FLIP lists | Framer Motion (can't reproduce the measured eases and clip-path indicator cheaply) |
 | `lucide-react` | icon set matching both templates' line icons | custom SVG set |
+| `three` (added 3 Dec 2026, approved by the client) | WebGL preloader: modelled vending machine, the company's real can models (.glb), environment lighting; lazy chunk (~165 kB gzip) loaded only on capable devices | CSS-3D planes (kept as the instant first frame and the fallback; flat cans, no real 3D drop) |
 | `@fontsource-variable/plus-jakarta-sans` | self-hosted variable font (true 650 weight) | Google Fonts CDN |
 | *(dev)* `@playwright/test`, `vitest` | smoke, visual and unit checks | — |
 

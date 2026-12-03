@@ -22,14 +22,14 @@ Out of scope: database, backend, API integration, payment gateway, hardware inte
 3. **Functional, not decorative.** Every visible control works against mock data: filters filter, search searches, sort sorts, pagination pages, forms validate, overlays open and close, charts react to filters.
 4. **Mock data is centralised** in `src/data/` behind `api.ts`, typed after the schema (snake_case, money in paise, UTC timestamps). Components never import seed data directly.
 5. **Simulated means labelled.** Anything that would need the backend, a device, email or a payment gateway uses `SimulatedBadge` and must never claim a real effect.
-6. **Tokens only.** No colour, radius, shadow, font-size or spacing literals in components; use `src/styles/tokens.css`. Colours are still temporary and must stay swappable. The company logo (Valencia Nutrition, supplied 3 Dec 2026) lives in `app/public/brand/`; real product cans for the preloader in `app/public/preloader/` (from drinkvalencia.com).
+6. **Tokens only.** No colour, radius, shadow, font-size or spacing literals in components; use `src/styles/tokens.css`. Colours are still temporary and must stay swappable. The company logo (Valencia Nutrition, supplied 3 Dec 2026) lives in `app/public/brand/`; real product cans for the preloader in `app/public/preloader/` (cut-outs for the CSS version, compressed .glb models in `models/` for the WebGL version in `src/preloader/gl.ts`; all from drinkvalencia.com).
 7. **Motion through the motion system.** Use `src/motion/` primitives and IDs from MASTER_ANIMATIONS (P / S / M / C / D). No ad-hoc durations or eases. Respect reduced motion (`t()` wrapper). Don't downgrade a GSAP reference interaction to a generic CSS fade.
 8. **Template IP.** Re-implement from the measured specs; never copy template source, icons, logos, names, images or copy text (both templates are "All rights reserved").
 9. **Consistency.** One component per pattern (one table, one modal, one date picker). Extend variants instead of forking.
 10. **Accessibility.** Keyboard reachable, visible focus, `aria-*` on custom controls, status never colour-only, charts with text alternatives, WCAG AA contrast.
 11. **Responsive.** Check 1440 / 1024 / 768 / 390 for every page you touch.
 12. **Assumptions are written down** in REQUIREMENT_GAPS.md (section E) or the progress log; unknown competitor behaviour isn't invented silently.
-13. **Minimal dependencies.** Approved list in DEVELOPMENT_PLAN §3; ask before adding anything else.
+13. **Minimal dependencies.** Approved list in DEVELOPMENT_PLAN §3 (`three` approved 3 Dec 2026 for the WebGL preloader only); ask before adding anything else.
 14. **Locale.** ₹ with en-IN grouping, Asia/Kolkata time, English copy kept in one place.
 
 ## Commands (once the app exists)

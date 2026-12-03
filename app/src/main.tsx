@@ -56,61 +56,83 @@ const router = createBrowserRouter([
 
 // Prefetch every page chunk while the browser is idle so navigation never waits on a download.
 const idle = (f: () => void) => ('requestIdleCallback' in window ? (window as Window & { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(f) : setTimeout(f, 800));
-// 3D preloader (index.html #boot), every full page load. The app mounts at once underneath (render, data, page code finish
-// while the machine vends) and its entrance animations wait at the motion gate. At ~2.9 s the view moves — from the
-// machine's current angle, one continuous ease — onto the Valencia logo on the machine's header sign, ending exactly where
-// #boot-logo sits (screen centre, up to 460 px wide). There the sign logo cuts to #boot-logo, the preloader fades, the app zooms
-// in, and the logo flies to the brand slot (top left). The dive and flight are Web Animations / CSS transitions on
-// transform and opacity only, so they run on the compositor. Reduced motion: no show, the preloader just fades.
+// Preloader, every full page load. The app mounts at once underneath (render, data, page code finish while the machine vends)
+// and its entrance animations wait at the motion gate. Two renderers, one ending:
+//  · WebGL (src/preloader/gl.ts, lazy): modelled machine, real can models, a can tumbles into the bin, the camera flies to
+//    the logo on the header sign. Chosen by index.html's pre-paint script (data-boot="gl") on capable devices.
+//  · CSS 3D (index.html #boot .scene): instant first frame, and the fallback when WebGL is unavailable, fails or is slow.
+// Both stop with the sign logo centred at LOGO_W px, where it cuts to #boot-logo; the preloader fades, the app zooms in and
+// the logo flies to the brand slot (top left). Reduced motion: no show, the preloader just fades.
 const boot = document.getElementById('boot'), logo = document.getElementById('boot-logo'), html = document.documentElement;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || html.dataset.motion === 'reduced';
 createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider><RouterProvider router={router} /></AppProvider></StrictMode>);
 const prefetch = () => idle(() => preloads.forEach(get => get().catch(() => {})));
+const LOGO_W = () => Math.round(Math.min(460, innerWidth * 0.42));
+let revealed = false;
+function quick() {
+  if (revealed) return; revealed = true;
+  openGate(); logo?.remove();
+  requestAnimationFrame(() => { boot?.classList.add('is-quick'); setTimeout(() => boot?.remove(), 400); });
+  prefetch();
+}
+// match cut to #boot-logo (same place and size as the sign logo), fade the preloader, reveal the app, fly the logo home
+function reveal(onGone?: () => void) {
+  if (revealed || !boot || !logo) return; revealed = true;
+  logo.classList.add('is-on'); boot.classList.add('is-fade');
+  const el = [...document.querySelectorAll<HTMLElement>('[data-brand-target]')].find(e => e.getClientRects().length && e.getBoundingClientRect().width > 0);
+  const b = el?.getBoundingClientRect();   // measured before the reveal transform and the shell intro move anything
+  const target = b && b.right > 0 && b.left < innerWidth ? { x: b.left, y: b.top, s: b.width / logo.offsetWidth } : { x: 16, y: 12, s: 0.36 };
+  html.classList.add('vt-reveal', 'vt-brand-pending'); openGate();
+  setTimeout(() => { boot.remove(); onGone?.(); }, 500);
+  setTimeout(() => {
+    logo.style.setProperty('--tx', `${target.x}px`); logo.style.setProperty('--ty', `${target.y}px`); logo.style.setProperty('--ts', String(target.s));
+    logo.classList.add('is-fly');
+    setTimeout(() => {
+      html.classList.remove('vt-brand-pending', 'vt-reveal');
+      logo.classList.add('is-gone'); setTimeout(() => logo.remove(), 300);
+      prefetch();
+    }, 980);
+  }, 420);
+}
+const sizeLogo = (w: number) => { logo!.style.setProperty('--lw', `${w}px`); logo!.style.setProperty('--lh', `${(w * 167) / 480}px`); return w; };
+// CSS show: at `at` ms the view moves (from the machine's current angle, one continuous ease) onto the sign logo
 const SIGN = { cy: 21.5 - 120, w: 72, z: 40 };   // sign-logo centre relative to the machine centre, its width, front-panel z (gen-preloader.py)
 const PERSPECTIVE = 1000, ZOOM_MS = 1400;
-if (!calm && boot && logo) {
+function cssShow(at: number) {
   setTimeout(() => {
+    if (revealed || !boot) return;
     const scene = boot.querySelector<HTMLElement>('.scene')!, stage = boot.querySelector<HTMLElement>('.stage')!, box = boot.querySelector<HTMLElement>('.box')!;
     // freeze the idle sway / bob exactly where they are, so the move starts without a jump
     const from = getComputedStyle(stage).transform, fromBox = getComputedStyle(box).transform;
     stage.style.animation = box.style.animation = 'none';
     stage.style.transform = from; box.style.transform = fromBox;
-    // Zoom target: the machine turns square to the camera (3D, on .stage) while the view zooms (2D, on .scene) so that the
-    // sign logo ends centred at LOGO_W px. A lens zoom instead of moving the camera close: no near-plane artefacts, cheap.
-    // keep the zoomed machine front (≈2.2 × the logo width) inside the screen width: browsers skip drawing parts of a 3D
-    // panel that is wider than the viewport, which showed as a clipped machine on phones and tablets
-    const LOGO_W = Math.round(Math.min(460, innerWidth * 0.42));
-    logo.style.setProperty('--lw', `${LOGO_W}px`); logo.style.setProperty('--lh', `${(LOGO_W * 167) / 480}px`);
+    // The machine turns square to the camera (3D, on .stage) while the view zooms (2D, on .scene) so that the sign logo ends
+    // centred at LOGO_W px — kept narrow enough that the zoomed front stays inside the screen (browsers skip drawing parts of
+    // a 3D panel wider than the viewport).
+    const lw = sizeLogo(LOGO_W());
     const r = scene.getBoundingClientRect(), S = r.width / scene.offsetWidth, cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     const p0 = PERSPECTIVE / (PERSPECTIVE - SIGN.z);                     // front-panel projection when facing the camera
-    const z = LOGO_W / (S * SIGN.w * p0);
+    const z = lw / (S * SIGN.w * p0);
     const dx = (innerWidth / 2 - cx) / S, dy = (innerHeight / 2 - cy) / S - z * SIGN.cy * p0;
     boot.classList.add('is-exit');
     const opts = { duration: ZOOM_MS, easing: 'cubic-bezier(.6,0,.2,1)', fill: 'forwards' as const };
     box.animate([{ transform: fromBox }, { transform: 'none' }], { duration: 500, easing: 'ease-out', fill: 'forwards' });
     stage.animate([{ transform: from }, { transform: 'rotateX(0deg) rotateY(0deg)' }], opts);
-    const dive = scene.animate([{ transform: 'translate(0px, 0px) scale(1)' }, { transform: `translate(${dx}px, ${dy}px) scale(${z})` }], opts);
-    dive.finished.then(() => {
-      // match cut: the crisp logo replaces the sign logo at the same place and size
-      logo.classList.add('is-on'); boot.classList.add('is-fade');
-      const el = [...document.querySelectorAll<HTMLElement>('[data-brand-target]')].find(e => e.getClientRects().length && e.getBoundingClientRect().width > 0);
-      const b = el?.getBoundingClientRect();   // measured before the reveal transform and the shell intro move anything
-      const target = b && b.right > 0 && b.left < innerWidth ? { x: b.left, y: b.top, s: b.width / logo.offsetWidth } : { x: 16, y: 12, s: 0.36 };
-      html.classList.add('vt-reveal', 'vt-brand-pending'); openGate();
-      setTimeout(() => boot.remove(), 500);
-      setTimeout(() => {
-        logo.style.setProperty('--tx', `${target.x}px`); logo.style.setProperty('--ty', `${target.y}px`); logo.style.setProperty('--ts', String(target.s));
-        logo.classList.add('is-fly');
-        setTimeout(() => {
-          html.classList.remove('vt-brand-pending', 'vt-reveal');
-          logo.classList.add('is-gone'); setTimeout(() => logo.remove(), 300);
-          prefetch();
-        }, 980);
-      }, 420);
-    });
-  }, Math.max(0, 2900 - performance.now()));
-} else {
-  openGate(); logo?.remove();
-  requestAnimationFrame(() => { boot?.classList.add('is-quick'); setTimeout(() => boot?.remove(), 400); });
-  prefetch();
+    scene.animate([{ transform: 'translate(0px, 0px) scale(1)' }, { transform: `translate(${dx}px, ${dy}px) scale(${z})` }], opts).finished.then(() => reveal());
+  }, Math.max(0, at));
 }
+if (calm || !boot || !logo) quick();
+else if (html.dataset.boot === 'gl') {
+  // WebGL show. If it can't start within ~5 s of navigation (slow network for the models, driver trouble), the CSS machine
+  // takes over from its first frame.
+  let settled = false;
+  const toCss = () => { if (settled) return; settled = true; delete html.dataset.boot; boot.querySelector('canvas.gl')?.remove(); cssShow(2900); };
+  const late = setTimeout(toCss, Math.max(1500, 5000 - performance.now()));
+  import('./preloader/gl').then(m => m.prepare(boot)).then(show => {
+    if (settled) { show.dispose(); return; }
+    settled = true; clearTimeout(late);
+    boot.classList.add('is-gl');
+    show.play(() => sizeLogo(LOGO_W())).then(() => reveal(show.dispose));
+  }).catch(err => { console.warn('WebGL preloader unavailable, using CSS', err); toCss(); });
+} else cssShow(2900 - performance.now());
+setTimeout(quick, 14000);   // watchdog: never leave the app hidden behind the preloader

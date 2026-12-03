@@ -1,6 +1,6 @@
 # DEVELOPMENT_PROGRESS.md
 
-## Current status: **Prototype deployed — empty start, data saved in the browser** (2 Dec 2026)
+## Current status: **Prototype deployed — empty start, data saved in the browser; WebGL preloader** (3 Dec 2026)
 
 | Phase | Status | Notes |
 |---|---|---|
@@ -46,3 +46,4 @@
   - *Zoom into the logo on the machine's header* instead of the glass: from the machine's current pose (no snap) the stage turns square to the camera while the view zooms (2D lens zoom on the scene, Web Animations, 1.4 s single ease) so the sign logo ends at the screen centre at exactly the size of the centre logo, then cuts to it (measured identical boxes at 390, 768 and 1918 px) and flies to the brand slot. No interior or coils are zoomed any more.
   - Machine sized to the screen (`--boot-scale`, set before first paint) and centred; caption pinned to the bottom.
   - Rendering fixes found while testing: a browser depth-sort glitch let the back panel draw over the front (outer faces now one-sided), and 3D panels wider than the viewport lost their right part during the zoom (final logo width now capped so the zoomed front stays within the screen).
+- **3 Dec 2026** — WebGL preloader (client chose "WebGL + your 3D cans"). `three` added (lazy chunk `src/preloader/gl.ts`, ~165 kB gzip). Modelled machine (rounded cabinet shell, bevelled door with window and bin openings, chrome trims, lit white interior with LED strips, 4 trays × 5 helix coils, smoked PUSH flap, keypad / tap / UPI face, live display, side branding, contact shadow) lit by a room environment map. The 95 shelf cans are instanced from drinkvalencia.com's five .glb can models (27 MB → 0.93 MB). Show: camera dolly-in with a slow orbit → keypad B, 2 → coil B2 turns one revolution → the front can pivots off the tray edge and tumbles into the bin (small rigid-body step) → camera flies to the header-sign logo and stops with it centred at the #boot-logo size; the cut to the `<img>` measured pixel-identical (mean difference 1.2/255). Logo now served at 2× (960 px). Pre-paint script picks WebGL or CSS and preloads only what that mode needs; CSS machine remains the fallback (checked: blocked models → CSS show, `?boot=css`, reduced motion). Checked at 1280, 768 and 390, light and dark. Assumption E-23.

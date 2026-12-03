@@ -60,7 +60,7 @@ front=f'''<svg viewBox="0 0 {W} {H}" aria-hidden="true">
   <rect x="6" y="7" width="{W-12}" height="29" rx="4" fill="#fffdf8"/>
   <rect x="6" y="7" width="{W-12}" height="10" rx="4" fill="#ffffff"/>
   <rect x="6" y="33" width="{W-12}" height="3" rx="1.5" fill="#e8e1d2"/>
-  <image class="signlogo" href="/brand/valencia-nutrition.webp" x="{LOGO['x']}" y="{LOGO['y']}" width="{LOGO['w']}" height="{LOGO['h']}" preserveAspectRatio="xMidYMid meet"/>
+  <image class="signlogo" href="/brand/valencia-nutrition@2x.webp" x="{LOGO['x']}" y="{LOGO['y']}" width="{LOGO['w']}" height="{LOGO['h']}" preserveAspectRatio="xMidYMid meet"/>
   <rect x="117" y="44" width="37" height="144" rx="4" fill="#161b1a" stroke="#2f3835" stroke-width=".8"/>
   <rect x="120" y="48" width="31" height="18" rx="2" fill="#07140f" stroke="#33413c" stroke-width=".6"/>
   <text class="d1" x="135.5" y="59.5" font-size="5.6" font-weight="800" text-anchor="middle" fill="#7dffb4" font-family="ui-monospace,monospace">SELECT</text>
@@ -113,7 +113,7 @@ html=f'''    <div id="boot" role="status" aria-label="Loading VendTech24">
         <div class="t"><i></i></div>
       </div>
     </div>
-    <img id="boot-logo" src="/brand/valencia-nutrition.webp" alt="" width="480" height="167" decoding="sync">
+    <img id="boot-logo" src="/brand/valencia-nutrition@2x.webp" alt="" width="480" height="167" decoding="sync">
 '''
 css=f'''    <style>
       /* 3D preloader (renders before any JS): a realistic vending machine built from CSS-3D planes — front panel with the
@@ -191,6 +191,11 @@ css=f'''    <style>
       #boot-logo.is-on{{opacity:1}}
       #boot-logo.is-fly{{transition:transform .95s cubic-bezier(.65,0,.25,1),opacity .2s ease;opacity:1;transform:translate3d(var(--tx),var(--ty),0) scale(var(--ts))}}
       #boot-logo.is-gone{{transition:opacity .25s ease;opacity:0}}
+      /* WebGL show (src/preloader/gl.ts): the CSS machine stays hidden; until the canvas fades in, the caption and bar are the frame */
+      html[data-boot=gl] #boot .scene{{display:none}}
+      #boot canvas.gl{{position:fixed;left:0;top:0;width:100vw;height:100vh;opacity:0;transition:opacity .6s ease}}
+      #boot canvas.gl.is-on{{opacity:1}}
+      #boot.is-gl .s,#boot.is-gl .t{{transition:opacity .4s ease;opacity:0}}
       html.vt-brand-pending [data-brand-target]{{visibility:hidden}}
       
       /* app reveal after the dive: the shell zooms in from slightly large (transform + opacity only: compositor-friendly) */
@@ -200,7 +205,7 @@ css=f'''    <style>
     </style>
 '''
 path=sys.argv[1]; s=open(path).read()
-pre='    <link rel="preload" as="image" href="/brand/valencia-nutrition.webp">\n'+''.join(f'    <link rel="preload" as="image" href="/preloader/{n}.webp">\n' for n,_ in PRODUCTS)
+pre='    <link rel="preload" as="image" href="/brand/valencia-nutrition@2x.webp">\n'   # the can images (CSS) or models (WebGL) are preloaded by the pre-paint script
 s=re.sub(r'    <link rel="preload" as="image"[^\n]*\n','',s)
 s=s.replace('    <style>\n      /*', pre+'    <style>\n      /*',1)
 i=s.index('    <style>\n      /*'); j=s.index('    </style>\n  </head>')+len('    </style>\n')
