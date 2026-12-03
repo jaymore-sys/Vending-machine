@@ -561,3 +561,10 @@ dialog.dlg::backdrop{background:transparent}
 .side>.nav :is(.nav__item,.nav-group,.nav__label){flex-shrink:0}
 .hscroll{overflow-x:auto;scrollbar-width:none;max-width:100%;padding:2px} .hscroll::-webkit-scrollbar{display:none} .hscroll>.seg{flex-wrap:nowrap;white-space:nowrap}
 .kpi{align-content:start}
+
+/* company logo (supplied by the client; swap the file in public/brand/) */
+.brand__img{display:block;width:150px;height:auto;max-width:100%}
+.brand__img--lg{width:190px}
+.side__head{min-height:56px}
+html.is-rail .brand__img{width:46px;height:46px;object-fit:cover;object-position:0 50%}
+@media (width>=961px) and (width<=1279px){.brand__img{width:46px;height:46px;object-fit:cover;object-position:0 50%}}

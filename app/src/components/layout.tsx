@@ -12,7 +12,7 @@ import { useApp, resolvedTheme } from '../state/app';
 import { me, unreadAlerts, warehousesForUser, alertAction, machineScope, all, L } from '../data/api';
 import { db, subscribe, dbVersion } from '../data/db';
 import type { RoleCode } from '../data/types';
-import { gsap, t, E, slideIndicator, splitHeadline, playIntro, ringBell, switchTheme, reduced, tiltRise, rise, press } from '../motion';
+import { gsap, t, E, afterBoot, slideIndicator, splitHeadline, playIntro, ringBell, switchTheme, reduced, tiltRise, rise, press } from '../motion';
 import { Avatar, IconButton, Button, Skel, Empty, Pill, label, Count, Delta } from './ui';
 import { Popover, Menu, Modal, Toasts, ConfirmHost, TipLayer, type MenuItem } from './overlays';
 import { Sparkline } from './charts';
@@ -109,7 +109,8 @@ export function Shell() {
     const v = view.current; if (!v) return;
     window.scrollTo({ top: 0 });
     // S5 page in; the first page after sign-in waits for the shell intro (S1–S4) to clear the stage.
-    gsap.fromTo(v, { opacity: 0, x: navType === 'POP' ? -26 : 26, scale: 0.975, transformOrigin: '50% 0' }, { opacity: 1, x: 0, scale: 1, duration: t(0.7), delay: t(first.current ? 0.25 : 0), ease: E.outStrong, clearProps: 'transform,opacity' });
+    const firstPage = first.current;
+    afterBoot(() => gsap.fromTo(v, { opacity: 0, x: navType === 'POP' ? -26 : 26, scale: 0.975, transformOrigin: '50% 0' }, { opacity: 1, x: 0, scale: 1, duration: t(0.7), delay: t(firstPage ? 0.25 : 0), ease: E.outStrong, clearProps: 'transform,opacity' }));
     if (!first.current) gsap.to(bar.current, { scaleX: 1, duration: 0.25, ease: E.out, onComplete: () => { gsap.to(bar.current, { opacity: 0, duration: 0.3, delay: 0.1 }); } });
     first.current = false;
     setCrumb('');
@@ -167,7 +168,7 @@ function Sidebar() {
   };
   const item = (i: NavItem, sub = false) => { const n = i.count?.() ?? 0; return <A_ key={i.to} to={i.to} className={`nav__item${sub ? ' nav__item--sub' : ''}`} aria-current={active === i.to ? 'page' : undefined} data-tip={i.label}><i.icon size={sub ? 17 : 19} strokeWidth={1.75} /><span className="nav__text">{i.label}</span>{n > 0 && <span className={`nav__count${i.to === '/alerts' ? ' nav__count--hot' : ''}`}>{n > 99 ? '99+' : n}</span>}</A_>; };
   return <aside className="side" aria-label="Main navigation">
-    <div className="side__head"><span className="brand"><span className="brand__logo" aria-hidden>VT</span><span className="brand__text"><b>VendTech24</b><small>Fleet dashboard · prototype</small></span></span>
+    <div className="side__head"><span className="brand"><img className="brand__img" src="/brand/valencia-nutrition.webp" alt="Valencia Nutrition" width="480" height="167" data-brand-target /></span>
       <button type="button" className="side__fold" aria-label={prefs.rail ? 'Expand sidebar' : 'Collapse sidebar'} aria-pressed={prefs.rail} onClick={e => { press(e.currentTarget); setPrefs({ rail: !prefs.rail }); }}><PanelLeftClose size={17} /></button></div>
     <WarehouseSwitcher current={warehouseId} />
     <SideSearch />
@@ -344,13 +345,15 @@ function PhoneTabBar() {
 // ---------- page building blocks ----------
 export function PageHeader({ title, sub, back, actions, crumb }: { title: string; sub?: ReactNode; back?: { to: string; label: string }; actions?: ReactNode; crumb?: string }) {
   const h = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { splitHeadline(h.current, title); document.title = `${title} · VendTech24`; }, [title]);
+  useLayoutEffect(() => { const el = h.current; afterBoot(() => splitHeadline(el, title)); document.title = `${title} · VendTech24`; }, [title]);
   // P2 / P3 page entrance, run when the page itself mounts (after any lazy chunk), not on the loading skeleton.
   useLayoutEffect(() => {
     const v = h.current?.closest('.view'); if (!v) return;
-    const d = document.documentElement.dataset.intro === 'on' ? 0.35 : 0;
-    tiltRise(v.querySelectorAll('.kpi'), { delay: 0.1 + d });
-    rise(Array.from(v.querySelectorAll('.card:not(.kpi), .fbar, .tabs')).slice(0, 14), { delay: 0.14 + d, stagger: 0.05 });
+    afterBoot(() => {
+      const d = document.documentElement.dataset.intro === 'on' || document.getElementById('boot') ? 0.35 : 0;
+      tiltRise(v.querySelectorAll('.kpi'), { delay: 0.1 + d });
+      rise(Array.from(v.querySelectorAll('.card:not(.kpi), .fbar, .tabs')).slice(0, 14), { delay: 0.14 + d, stagger: 0.05 });
+    });
   }, []);
   useEffect(() => { setCrumb(crumb ?? ''); }, [crumb]);
   return <header className="phead"><div style={{ minWidth: 0 }}>{back && <A_ to={back.to} className="phead__back"><ArrowLeft size={15} />{back.label}</A_>}<h1 ref={h}>{title}</h1>{sub && <p>{sub}</p>}</div>{actions && <div className="phead__actions">{actions}</div>}</header>;

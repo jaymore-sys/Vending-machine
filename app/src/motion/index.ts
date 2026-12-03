@@ -24,6 +24,12 @@ export const t = (s: number) => (reduced() ? 0 : s);
 type Els = Element | Element[] | NodeListOf<Element> | null | undefined;
 const arr = (e: Els): Element[] => (!e ? [] : e instanceof Element ? [e] : Array.from(e));
 
+/** Boot gate: while the 3D preloader covers the page the app is already mounted underneath; entrance animations queue
+ *  here and start when main.tsx opens the gate at the reveal, so nothing animates unseen or competes with the dive. */
+let gateOpen = false; const gateQueue: (() => void)[] = [];
+export const afterBoot = (f: () => void) => { if (gateOpen) f(); else gateQueue.push(f); };
+export const openGate = () => { gateOpen = true; gateQueue.splice(0).forEach(f => f()); };
+
 /** Lift is armed only after the app intro completes (K). */
 export const motionState = { liftArmed: false };
 
@@ -155,7 +161,8 @@ export function usePageEntrance(ref: RefObject<HTMLElement | null>, run: (q: (se
 }
 
 // S1–S4 app intro
-export function playIntro(shell: HTMLElement) {
+export function playIntro(shell: HTMLElement) { afterBoot(() => runIntro(shell)); }
+function runIntro(shell: HTMLElement) {
   if (reduced()) { motionState.liftArmed = true; return; }
   document.documentElement.dataset.intro = 'on';
   const tl = gsap.timeline({ onComplete: () => { motionState.liftArmed = true; delete document.documentElement.dataset.intro; } });

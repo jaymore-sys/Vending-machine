@@ -5,6 +5,7 @@ import '@fontsource-variable/plus-jakarta-sans';
 import './styles/tokens.css';
 import './styles/app.css';
 import { AppProvider, useApp } from './state/app';
+import { openGate } from './motion';
 import { Shell, homeFor } from './components/layout';
 import Login from './pages/Login';
 
@@ -55,21 +56,41 @@ const router = createBrowserRouter([
 
 // Prefetch every page chunk while the browser is idle so navigation never waits on a download.
 const idle = (f: () => void) => ('requestIdleCallback' in window ? (window as Window & { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(f) : setTimeout(f, 800));
-idle(() => preloads.forEach(get => get().catch(() => {})));
-// 3D preloader (index.html #boot) plays on every full page load: the machine flies in and vends one product (~2.9 s from
-// page start), then the camera dives through the glass (.is-exit) and the app zooms in behind it (html.vt-reveal).
-// Reduced motion: mount at once and fade the preloader out.
-const boot = document.getElementById('boot');
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
-const mount = () => createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider><RouterProvider router={router} /></AppProvider></StrictMode>);
-if (!calm && boot) {
+// 3D preloader (index.html #boot), every full page load. The app mounts at once underneath (rendering, data and page code
+// finish while the machine vends); entrance animations wait at the motion gate. Timeline from the exit (~2.9 s after
+// page start): camera dives through the glass · +0.6 s the company logo appears at the centre · +0.85 s the app zooms in ·
+// +1.3 s the logo flies to the brand slot (top left) and hands over to the real logo. Only transforms and opacity animate
+// during the dive and the flight, so they stay on the compositor. Reduced motion: no show, the preloader just fades.
+const boot = document.getElementById('boot'), logo = document.getElementById('boot-logo'), html = document.documentElement;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || html.dataset.motion === 'reduced';
+createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider><RouterProvider router={router} /></AppProvider></StrictMode>);
+const prefetch = () => idle(() => preloads.forEach(get => get().catch(() => {})));
+if (!calm && boot && logo) {
   setTimeout(() => {
     boot.classList.add('is-exit');
-    setTimeout(() => { document.documentElement.classList.add('vt-reveal'); mount(); }, 550);
+    setTimeout(() => logo.classList.add('is-in'), 600);
+    let target: { x: number; y: number; s: number } | null = null;
+    setTimeout(() => {
+      // measure the brand slot before the reveal transform and the shell intro move anything
+      const el = [...document.querySelectorAll<HTMLElement>('[data-brand-target]')].find(e => e.getClientRects().length && e.getBoundingClientRect().width > 0);
+      const r = el?.getBoundingClientRect();
+      target = r && r.right > 0 && r.left < innerWidth ? { x: r.left, y: r.top, s: r.width / logo.offsetWidth } : null;
+      html.classList.add('vt-reveal', 'vt-brand-pending'); openGate();
+    }, 850);
     setTimeout(() => boot.remove(), 1350);
-    setTimeout(() => document.documentElement.classList.remove('vt-reveal'), 1700);
+    setTimeout(() => {
+      const t = target ?? { x: 16, y: 12, s: 0.36 };
+      logo.style.setProperty('--tx', `${t.x}px`); logo.style.setProperty('--ty', `${t.y}px`); logo.style.setProperty('--ts', String(t.s));
+      logo.classList.add('is-fly');
+      setTimeout(() => {
+        html.classList.remove('vt-brand-pending', 'vt-reveal');
+        logo.classList.add('is-gone'); setTimeout(() => logo.remove(), 300);
+        prefetch();
+      }, 980);
+    }, 1300);
   }, Math.max(0, 2900 - performance.now()));
 } else {
-  mount();
+  openGate(); logo?.remove();
   requestAnimationFrame(() => { boot?.classList.add('is-quick'); setTimeout(() => boot?.remove(), 400); });
+  prefetch();
 }

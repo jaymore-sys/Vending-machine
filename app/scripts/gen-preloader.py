@@ -30,7 +30,13 @@ def bar(cx,y,c,acc):
     return (f'<g><rect x="{x}" y="{t}" width="20" height="15" rx="2" fill="{c}"/><path d="M{x} {t+2} l-1 1 v9 l1 1 M{x+20} {t+2} l1 1 v9 l-1 1" stroke="{c}" stroke-width="1.4" fill="none"/>'
             f'<rect x="{x+3}" y="{t+5}" width="14" height="5" rx="1" fill="{acc}"/><rect x="{x+1.5}" y="{t+1.5}" width="17" height="1.6" rx=".8" fill="#ffffff40"/></g>')
 
-rows=[[can(COLS[i],SH[0],c,l) for i,(c,l) in enumerate([('#d7263d','COLA'),('#2b6cb0','FIZZ'),('#e0a019','MANGO'),('#2f9e6b','LIME')])],
+CANW,CANH=10.6,30.3   # real can cut-outs (aspect 0.35) from drinkvalencia.com, served from /preloader/
+PRODUCTS=[('bootea','BOO TEA'),('ginger-ale','GINGER ALE'),('lime-leezure','LIME LEEZURE'),('roar-classic','ROAR')]
+def realcan(cx,y,img):
+    return f'<image href="/preloader/{img}.webp" x="{cx-CANW/2:.2f}" y="{y-6-CANH:.2f}" width="{CANW}" height="{CANH}" preserveAspectRatio="xMidYMax meet"/>'
+DROP=(1,1)  # shelf B, column 2
+rows=[[realcan(COLS[i],SH[r],PRODUCTS[r][0]) for i in range(4) if (r,i)!=DROP] for r in range(4)]
+_unused=[[can(COLS[i],SH[0],c,l) for i,(c,l) in enumerate([('#d7263d','COLA'),('#2b6cb0','FIZZ'),('#e0a019','MANGO'),('#2f9e6b','LIME')])],
       [bottle(COLS[i],SH[1],c,cp) for i,(c,cp) in enumerate([('#8ccbe8','#1b6fb3'),('#f08a24','#fff2d6'),('#7cc26b','#2c6b2a'),('#5b2a17','#d7263d')]) if i!=1],
       [bag(COLS[i],SH[2],c,a) for i,(c,a) in enumerate([('#f2c230','#e03b2f'),('#2457a6','#ffd54a'),('#d7263d','#ffe08a'),('#6b3fa0','#9ce26b')])],
       [bar(COLS[i],SH[3],c,a) for i,(c,a) in enumerate([('#4b2a1a','#e8b04b'),('#5a2d82','#f4f1ee'),('#c8102e','#ffffff'),('#e46b1c','#3b1d0f')])]]
@@ -70,14 +76,14 @@ front=f'''<svg viewBox="0 0 {W} {H}" aria-hidden="true">
   </defs>
   <path fill-rule="evenodd" fill="url(#fBody)" d="M6 0 H{W-6} Q{W} 0 {W} 6 V{H} H0 V6 Q0 0 6 0 Z M{WX0+4} {WY0} H{WX1-4} Q{WX1} {WY0} {WX1} {WY0+4} V{WY1-4} Q{WX1} {WY1} {WX1-4} {WY1} H{WX0+4} Q{WX0} {WY1} {WX0} {WY1-4} V{WY0+4} Q{WX0} {WY0} {WX0+4} {WY0} Z M{BX0} {BY0} H{BX1} V{BY1} H{BX0} Z"/>
   <rect x="{WX0-1.2}" y="{WY0-1.2}" width="{WX1-WX0+2.4}" height="{WY1-WY0+2.4}" rx="5" fill="none" stroke="url(#fChrome)" stroke-width="1.6"/>
-  <rect x="6" y="7" width="{W-12}" height="29" rx="4" fill="url(#fSign)"/>
-  <rect x="6" y="7" width="{W-12}" height="10" rx="4" fill="#ffffff18"/>
-  <text class="sign" x="{W/2}" y="23.5" font-size="12" font-weight="800" text-anchor="middle" fill="#f4ffe0" letter-spacing="-.3">VendTech24</text>
-  <text x="{W/2}" y="31" font-size="4.2" font-weight="600" text-anchor="middle" fill="#c9ec5e" letter-spacing=".8">SNACKS · DRINKS · UPI</text>
+  <rect x="6" y="7" width="{W-12}" height="29" rx="4" fill="#fffdf8"/>
+  <rect x="6" y="7" width="{W-12}" height="10" rx="4" fill="#ffffff"/>
+  <rect x="6" y="33" width="{W-12}" height="3" rx="1.5" fill="#e8e1d2"/>
+  <image href="/brand/valencia-nutrition.webp" x="{W/2-36}" y="9" width="72" height="25" preserveAspectRatio="xMidYMid meet"/>
   <rect x="117" y="44" width="37" height="144" rx="4" fill="#161b1a" stroke="#2f3835" stroke-width=".8"/>
   <rect x="120" y="48" width="31" height="18" rx="2" fill="#07140f" stroke="#33413c" stroke-width=".6"/>
   <text class="d1" x="135.5" y="59.5" font-size="5.6" font-weight="800" text-anchor="middle" fill="#7dffb4" font-family="ui-monospace,monospace">SELECT</text>
-  <text class="d2" x="135.5" y="59.5" font-size="5.6" font-weight="800" text-anchor="middle" fill="#c9ec5e" font-family="ui-monospace,monospace">A2 ₹40</text>
+  <text class="d2" x="135.5" y="59.5" font-size="5.6" font-weight="800" text-anchor="middle" fill="#c9ec5e" font-family="ui-monospace,monospace">B2 ✓</text>
   {keypad}
   <rect x="121" y="112" width="29" height="30" rx="3" fill="#262e2c"/>
   <g fill="none" stroke="#c9ec5e" stroke-width="1" stroke-linecap="round"><path d="M131 121 q3 6 0 12"/><path d="M134.5 119 q4 8 0 16"/><path d="M138 117 q5 10 0 20"/></g>
@@ -97,10 +103,10 @@ tags=''
 for r,y in enumerate(SH):
     tags+=f'<rect x="{WX0}" y="{y}" width="{WX1-WX0}" height="5" fill="#d9e0de"/>'
     for i,cx in enumerate(COLS):
-        tags+=f'<text x="{cx}" y="{y+3.8}" font-size="3.4" font-weight="800" text-anchor="middle" fill="#2a312f">{"ABCD"[r]}{i+1} ₹{[40,40,35,35][(r+i)%4]+r*5}</text>'
+        tags+=f'<text x="{cx}" y="{y+3.7}" font-size="2.9" font-weight="800" text-anchor="middle" fill="#2a312f">{"ABCD"[r]}{i+1}</text>'
 lips=f'<svg viewBox="0 0 {W} {H}" aria-hidden="true">{tags}</svg>'
-drop_svg=f'<svg viewBox="{COLS[1]-8} {SH[1]-36} 16 32" aria-hidden="true">{bottle(COLS[1],SH[1],"#f08a24","#fff2d6")}</svg>'
-dx,dy=COLS[1]-8, SH[1]-36  # drop element box in box px
+drop_svg=f'<img src="/preloader/{PRODUCTS[DROP[0]][0]}.webp" alt="" draggable="false">'
+dx,dy=COLS[1]-CANW/2, SH[1]-6-CANH  # drop element box in box px
 fall=(BY1-4)-(SH[1]-6)    # bottle bottom from shelf to bin floor
 
 shelves=''.join(f'<div class="f sh" style="top:{y-16}px"></div>' for y in SH)
@@ -121,11 +127,11 @@ html=f'''    <div id="boot" role="status" aria-label="Loading VendTech24">
             </div>
           </div>
         </div>
-        <div class="w" aria-hidden="true">{''.join(f'<span style="animation-delay:{.35+k*.04:.2f}s">{c}</span>' for k,c in enumerate('VendTech24'))}</div>
         <div class="s">Stocking the shelves…</div>
         <div class="t"><i></i></div>
       </div>
     </div>
+    <img id="boot-logo" src="/brand/valencia-nutrition.webp" alt="" width="480" height="167" decoding="sync">
 '''
 css=f'''    <style>
       /* 3D preloader (renders before any JS): a realistic vending machine built from CSS-3D planes — front panel with the
@@ -150,7 +156,7 @@ css=f'''    <style>
       #boot .right{{transform:rotateY(90deg) translateZ({W//2}px)}}
       #boot .left{{transform:rotateY(-90deg) translateZ({W//2}px);background:linear-gradient(180deg,#ffffff10,#00000040),repeating-linear-gradient(180deg,#ffffff06 0 1px,transparent 1px 3px),linear-gradient(270deg,#252c2a,#131716)}}
       #boot .right::before{{content:"";position:absolute;left:0;right:0;top:7px;height:29px;background:linear-gradient(90deg,#1d4b40,#2f7a63)}}
-      #boot .right::after{{content:"VENDTECH24";position:absolute;left:50%;top:132px;transform:translate(-50%,-50%) rotate(-90deg);font:800 11px/1 system-ui,sans-serif;letter-spacing:.32em;color:#c9ec5e;opacity:.8;white-space:nowrap}}
+      #boot .right::after{{content:"VALENCIA";position:absolute;left:50%;top:132px;transform:translate(-50%,-50%) rotate(-90deg);font:800 11px/1 system-ui,sans-serif;letter-spacing:.32em;color:#c9ec5e;opacity:.8;white-space:nowrap}}
       #boot .top,#boot .bottom{{left:0;top:{(H-D)//2}px;width:{W}px;height:{D}px;border-radius:5px}}
       #boot .top{{transform:rotateX(90deg) translateZ({H//2}px);background:linear-gradient(0deg,#3a4441,#2a312f)}}
       #boot .bottom{{transform:rotateX(-90deg) translateZ({H//2}px);background:#0d1110}}
@@ -159,7 +165,8 @@ css=f'''    <style>
       #boot .wr{{left:{WX1-16}px;top:{WY0}px;width:32px;height:{WY1-WY0}px;transform:translateZ({(ZI+ZF)//2}px) rotateY(-90deg)}}
       #boot .wt{{left:{WX0}px;top:{WY0-16}px;width:{WX1-WX0}px;height:32px;transform:translateZ({(ZI+ZF)//2}px) rotateX(-90deg);background:linear-gradient(0deg,#e9fff4cc,#9fd6c844 30%,#1a2120 100%)}}
       #boot .sh{{left:{WX0}px;width:{WX1-WX0}px;height:32px;transform:translateZ({(ZI+ZF)//2}px) rotateX(90deg);background:linear-gradient(0deg,#5c6764,#3a4441),repeating-linear-gradient(90deg,#00000020 0 2px,transparent 2px 6px)}}
-      #boot .drop3{{position:absolute;left:{dx}px;top:{dy}px;width:16px;height:32px;transform-style:preserve-3d;transform:translateZ({ZI+6}px)}}
+      #boot .drop3 img{{display:block;width:100%;height:100%}}
+      #boot .drop3{{position:absolute;left:{dx:.2f}px;top:{dy:.2f}px;width:{CANW}px;height:{CANH}px;transform-style:preserve-3d;transform:translateZ({ZI+6}px)}}
       #boot .dp{{width:100%;height:100%;animation:vDrop 2.6s cubic-bezier(.45,0,.75,.2) 1s infinite both}}
       #boot .k1{{animation:vKey 2.6s steps(1) 1s infinite}} #boot .k2{{animation:vKey2 2.6s steps(1) 1s infinite}}
       #boot .d2{{opacity:0;animation:vD2 2.6s steps(1) 1s infinite}} #boot .d1{{animation:vD1 2.6s steps(1) 1s infinite}}
@@ -195,13 +202,24 @@ css=f'''    <style>
       @keyframes vBar{{0%{{transform:translateX(-100%)}}100%{{transform:translateX(260%)}}}}
       @media (max-width:480px){{#boot .scene{{scale:.92;margin:16px 0}}}} @media (max-height:640px){{#boot .scene{{scale:.95;margin:0}}}}
       @media (prefers-reduced-motion:reduce){{#boot *,#boot.is-exit{{animation:none!important}}#boot .stage{{transform:rotateX(-12deg) rotateY(-26deg)}}#boot .d2{{opacity:0}}}}
-      /* app reveal after the dive: the shell zooms in from slightly large */
+      /* logo moment: appears at the centre as the camera dives, then flies to the app's brand slot (main.tsx sets --tx/--ty/--ts) */
+      #boot-logo{{position:fixed;left:0;top:0;z-index:210;width:300px;height:auto;pointer-events:none;opacity:0;transform-origin:0 0;
+        transform:translate3d(calc(50vw - 150px),calc(50vh - 52px),0) scale(.62);will-change:transform,opacity;backface-visibility:hidden}}
+      #boot-logo.is-in{{transition:opacity .5s ease,transform .7s cubic-bezier(.16,1,.3,1);opacity:1;transform:translate3d(calc(50vw - 150px),calc(50vh - 52px),0) scale(1)}}
+      #boot-logo.is-fly{{transition:transform .95s cubic-bezier(.65,0,.25,1),opacity .2s ease;opacity:1;transform:translate3d(var(--tx),var(--ty),0) scale(var(--ts))}}
+      #boot-logo.is-gone{{transition:opacity .25s ease;opacity:0}}
+      html.vt-brand-pending [data-brand-target]{{visibility:hidden}}
+      #boot.is-exit .stage{{will-change:transform}}
+      /* app reveal after the dive: the shell zooms in from slightly large (transform + opacity only: compositor-friendly) */
       html.vt-reveal #root{{animation:vRoot 1s cubic-bezier(.16,1,.3,1) both}}
-      @keyframes vRoot{{from{{opacity:0;transform:scale(1.08);filter:blur(6px)}}to{{opacity:1;transform:none;filter:none}}}}
-      @media (prefers-reduced-motion:reduce){{html.vt-reveal #root{{animation:none}}}}
+      @keyframes vRoot{{from{{opacity:0;transform:scale(1.06)}}to{{opacity:1;transform:none}}}}
+      @media (prefers-reduced-motion:reduce){{html.vt-reveal #root{{animation:none}}#boot-logo{{display:none}}}}
     </style>
 '''
 path=sys.argv[1]; s=open(path).read()
+pre='    <link rel="preload" as="image" href="/brand/valencia-nutrition.webp">\n'+''.join(f'    <link rel="preload" as="image" href="/preloader/{n}.webp">\n' for n,_ in PRODUCTS)
+s=re.sub(r'    <link rel="preload" as="image"[^\n]*\n','',s)
+s=s.replace('    <style>\n      /*', pre+'    <style>\n      /*',1)
 i=s.index('    <style>\n      /*'); j=s.index('    </style>\n  </head>')+len('    </style>\n')
 s=s[:i]+css+s[j:]
 a=s.index('    <div id="boot"'); b=s.index('    <div id="root">')
