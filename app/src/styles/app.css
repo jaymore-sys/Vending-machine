@@ -568,3 +568,4 @@ dialog.dlg::backdrop{background:transparent}
 .side__head{min-height:56px}
 html.is-rail .brand__img{width:46px;height:46px;object-fit:cover;object-position:0 50%}
 @media (width>=961px) and (width<=1279px){.brand__img{width:46px;height:46px;object-fit:cover;object-position:0 50%}}
+@media (width<=760px){.brand__img--lg{width:150px}}

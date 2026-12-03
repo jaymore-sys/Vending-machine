@@ -56,38 +56,58 @@ const router = createBrowserRouter([
 
 // Prefetch every page chunk while the browser is idle so navigation never waits on a download.
 const idle = (f: () => void) => ('requestIdleCallback' in window ? (window as Window & { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(f) : setTimeout(f, 800));
-// 3D preloader (index.html #boot), every full page load. The app mounts at once underneath (rendering, data and page code
-// finish while the machine vends); entrance animations wait at the motion gate. Timeline from the exit (~2.9 s after
-// page start): camera dives through the glass · +0.6 s the company logo appears at the centre · +0.85 s the app zooms in ·
-// +1.3 s the logo flies to the brand slot (top left) and hands over to the real logo. Only transforms and opacity animate
-// during the dive and the flight, so they stay on the compositor. Reduced motion: no show, the preloader just fades.
+// 3D preloader (index.html #boot), every full page load. The app mounts at once underneath (render, data, page code finish
+// while the machine vends) and its entrance animations wait at the motion gate. At ~2.9 s the view moves — from the
+// machine's current angle, one continuous ease — onto the Valencia logo on the machine's header sign, ending exactly where
+// #boot-logo sits (screen centre, up to 460 px wide). There the sign logo cuts to #boot-logo, the preloader fades, the app zooms
+// in, and the logo flies to the brand slot (top left). The dive and flight are Web Animations / CSS transitions on
+// transform and opacity only, so they run on the compositor. Reduced motion: no show, the preloader just fades.
 const boot = document.getElementById('boot'), logo = document.getElementById('boot-logo'), html = document.documentElement;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || html.dataset.motion === 'reduced';
 createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider><RouterProvider router={router} /></AppProvider></StrictMode>);
 const prefetch = () => idle(() => preloads.forEach(get => get().catch(() => {})));
+const SIGN = { cy: 21.5 - 120, w: 72, z: 40 };   // sign-logo centre relative to the machine centre, its width, front-panel z (gen-preloader.py)
+const PERSPECTIVE = 1000, ZOOM_MS = 1400;
 if (!calm && boot && logo) {
   setTimeout(() => {
+    const scene = boot.querySelector<HTMLElement>('.scene')!, stage = boot.querySelector<HTMLElement>('.stage')!, box = boot.querySelector<HTMLElement>('.box')!;
+    // freeze the idle sway / bob exactly where they are, so the move starts without a jump
+    const from = getComputedStyle(stage).transform, fromBox = getComputedStyle(box).transform;
+    stage.style.animation = box.style.animation = 'none';
+    stage.style.transform = from; box.style.transform = fromBox;
+    // Zoom target: the machine turns square to the camera (3D, on .stage) while the view zooms (2D, on .scene) so that the
+    // sign logo ends centred at LOGO_W px. A lens zoom instead of moving the camera close: no near-plane artefacts, cheap.
+    // keep the zoomed machine front (≈2.2 × the logo width) inside the screen width: browsers skip drawing parts of a 3D
+    // panel that is wider than the viewport, which showed as a clipped machine on phones and tablets
+    const LOGO_W = Math.round(Math.min(460, innerWidth * 0.42));
+    logo.style.setProperty('--lw', `${LOGO_W}px`); logo.style.setProperty('--lh', `${(LOGO_W * 167) / 480}px`);
+    const r = scene.getBoundingClientRect(), S = r.width / scene.offsetWidth, cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const p0 = PERSPECTIVE / (PERSPECTIVE - SIGN.z);                     // front-panel projection when facing the camera
+    const z = LOGO_W / (S * SIGN.w * p0);
+    const dx = (innerWidth / 2 - cx) / S, dy = (innerHeight / 2 - cy) / S - z * SIGN.cy * p0;
     boot.classList.add('is-exit');
-    setTimeout(() => logo.classList.add('is-in'), 600);
-    let target: { x: number; y: number; s: number } | null = null;
-    setTimeout(() => {
-      // measure the brand slot before the reveal transform and the shell intro move anything
+    const opts = { duration: ZOOM_MS, easing: 'cubic-bezier(.6,0,.2,1)', fill: 'forwards' as const };
+    box.animate([{ transform: fromBox }, { transform: 'none' }], { duration: 500, easing: 'ease-out', fill: 'forwards' });
+    stage.animate([{ transform: from }, { transform: 'rotateX(0deg) rotateY(0deg)' }], opts);
+    const dive = scene.animate([{ transform: 'translate(0px, 0px) scale(1)' }, { transform: `translate(${dx}px, ${dy}px) scale(${z})` }], opts);
+    dive.finished.then(() => {
+      // match cut: the crisp logo replaces the sign logo at the same place and size
+      logo.classList.add('is-on'); boot.classList.add('is-fade');
       const el = [...document.querySelectorAll<HTMLElement>('[data-brand-target]')].find(e => e.getClientRects().length && e.getBoundingClientRect().width > 0);
-      const r = el?.getBoundingClientRect();
-      target = r && r.right > 0 && r.left < innerWidth ? { x: r.left, y: r.top, s: r.width / logo.offsetWidth } : null;
+      const b = el?.getBoundingClientRect();   // measured before the reveal transform and the shell intro move anything
+      const target = b && b.right > 0 && b.left < innerWidth ? { x: b.left, y: b.top, s: b.width / logo.offsetWidth } : { x: 16, y: 12, s: 0.36 };
       html.classList.add('vt-reveal', 'vt-brand-pending'); openGate();
-    }, 850);
-    setTimeout(() => boot.remove(), 1350);
-    setTimeout(() => {
-      const t = target ?? { x: 16, y: 12, s: 0.36 };
-      logo.style.setProperty('--tx', `${t.x}px`); logo.style.setProperty('--ty', `${t.y}px`); logo.style.setProperty('--ts', String(t.s));
-      logo.classList.add('is-fly');
+      setTimeout(() => boot.remove(), 500);
       setTimeout(() => {
-        html.classList.remove('vt-brand-pending', 'vt-reveal');
-        logo.classList.add('is-gone'); setTimeout(() => logo.remove(), 300);
-        prefetch();
-      }, 980);
-    }, 1300);
+        logo.style.setProperty('--tx', `${target.x}px`); logo.style.setProperty('--ty', `${target.y}px`); logo.style.setProperty('--ts', String(target.s));
+        logo.classList.add('is-fly');
+        setTimeout(() => {
+          html.classList.remove('vt-brand-pending', 'vt-reveal');
+          logo.classList.add('is-gone'); setTimeout(() => logo.remove(), 300);
+          prefetch();
+        }, 980);
+      }, 420);
+    });
   }, Math.max(0, 2900 - performance.now()));
 } else {
   openGate(); logo?.remove();
