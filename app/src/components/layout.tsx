@@ -102,14 +102,14 @@ export function Shell() {
     if (leaving.current || reduced() || !view.current) { nav(to, opts); return; }
     leaving.current = true;
     gsap.fromTo(bar.current, { scaleX: 0, opacity: 1 }, { scaleX: 0.7, duration: 0.6, ease: E.out });
-    gsap.to(view.current, { opacity: 0, x: -12, duration: 0.18, ease: E.in, onComplete: () => { leaving.current = false; nav(to, opts); } });
+    gsap.to(view.current, { opacity: 0, x: -12, scale: 0.985, transformOrigin: '50% 0', duration: 0.18, ease: E.in, onComplete: () => { leaving.current = false; nav(to, opts); } });
   }, [nav, loc.pathname, loc.search]);
   const pageKey = String(matches.at(-1)?.id) + (matches.at(-1)?.params.code ?? '') + (matches.at(-1)?.params.id ?? '');
   useLayoutEffect(() => {
     const v = view.current; if (!v) return;
     window.scrollTo({ top: 0 });
     // S5 page in; the first page after sign-in waits for the shell intro (S1–S4) to clear the stage.
-    gsap.fromTo(v, { opacity: 0, x: navType === 'POP' ? -26 : 26 }, { opacity: 1, x: 0, duration: t(0.7), delay: t(first.current ? 0.25 : 0), ease: E.outStrong, clearProps: 'transform,opacity' });
+    gsap.fromTo(v, { opacity: 0, x: navType === 'POP' ? -26 : 26, scale: 0.975, transformOrigin: '50% 0' }, { opacity: 1, x: 0, scale: 1, duration: t(0.7), delay: t(first.current ? 0.25 : 0), ease: E.outStrong, clearProps: 'transform,opacity' });
     if (!first.current) gsap.to(bar.current, { scaleX: 1, duration: 0.25, ease: E.out, onComplete: () => { gsap.to(bar.current, { opacity: 0, duration: 0.3, delay: 0.1 }); } });
     first.current = false;
     setCrumb('');

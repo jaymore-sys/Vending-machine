@@ -54,13 +54,21 @@ const router = createHashRouter([
 // Prefetch every page chunk while the browser is idle so navigation never waits on a download.
 const idle = (f: () => void) => ('requestIdleCallback' in window ? (window as Window & { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(f) : setTimeout(f, 800));
 idle(() => preloads.forEach(get => get().catch(() => {})));
-// Preloader (index.html #boot): on the first load of a browser session let one full vend cycle play (~2.4 s from page start),
-// then mount the app and fade the machine out so the shell intro (S1–S4) plays in view. Later reloads and reduced motion skip the wait.
+// 3D preloader (index.html #boot). First load of a browser session: let it fly in and vend one product (~2.7 s from page
+// start), then the camera dives through the glass (.is-exit) and the app zooms in behind it (html.vt-reveal).
+// Later loads and reduced motion: mount at once and fade the preloader out.
 const boot = document.getElementById('boot');
 const firstVisit = (() => { try { const seen = sessionStorage.getItem('vt24:booted'); sessionStorage.setItem('vt24:booted', '1'); return !seen; } catch { return false; } })();
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
-const wait = firstVisit && !calm ? Math.max(0, 2400 - performance.now()) : 0;
-setTimeout(() => {
-  createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider><RouterProvider router={router} /></AppProvider></StrictMode>);
-  requestAnimationFrame(() => { boot?.classList.add('is-done'); setTimeout(() => boot?.remove(), 700); });
-}, wait);
+const mount = () => createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider><RouterProvider router={router} /></AppProvider></StrictMode>);
+if (firstVisit && !calm && boot) {
+  setTimeout(() => {
+    boot.classList.add('is-exit');
+    setTimeout(() => { document.documentElement.classList.add('vt-reveal'); mount(); }, 550);
+    setTimeout(() => boot.remove(), 1350);
+    setTimeout(() => document.documentElement.classList.remove('vt-reveal'), 1700);
+  }, Math.max(0, 2700 - performance.now()));
+} else {
+  mount();
+  requestAnimationFrame(() => { boot?.classList.add('is-quick'); setTimeout(() => boot?.remove(), 400); });
+}
