@@ -6,7 +6,7 @@ import { Outlet, useLocation, useMatches, useNavigate, useNavigationType, Naviga
 import {
   LayoutDashboard, Bell, Cpu, Activity, Boxes, MapPin, LayoutGrid, Truck, History, Package, Tags, Warehouse as WarehouseIcon, PackagePlus, SlidersHorizontal,
   UserRoundCheck, ScrollText, ShoppingCart, Undo2, CreditCard, FileBarChart, Users, ShieldCheck, Download, Settings, FileClock, UserRound, Search, ChevronRight, ChevronDown,
-  PanelLeftClose, Menu as MenuIcon, ArrowLeft, ArrowRight, Sun, Moon, LogOut, Keyboard, Check, Plus, Home, MoreHorizontal, Command, CornerDownLeft, TriangleAlert, Eye, Building2,
+  PanelLeftClose, Menu as MenuIcon, ArrowLeft, ArrowRight, Sun, Moon, LogOut, Keyboard, Check, Plus, Home, MoreHorizontal, X, CornerDownLeft, TriangleAlert, Eye, Building2,
 } from 'lucide-react';
 import { useApp, resolvedTheme } from '../state/app';
 import { me, unreadAlerts, warehousesForUser, alertAction, machineScope, all, L } from '../data/api';
@@ -223,13 +223,25 @@ function useAccountItems(anchor: Element | null): MenuItem[] {
 }
 
 // ---------- Top bar ----------
+// Back / Forward only move within this app's own history entries (react-router numbers them in history.state.idx), so
+// Back never leaves the site and Forward is only offered when there is a page ahead.
+const HIST_MAX = 'vt24:hist-max';
+function useInAppHistory() {
+  const loc = useLocation(), type = useNavigationType();
+  const idx = (history.state as { idx?: number } | null)?.idx ?? 0;
+  const [max, setMax] = useState(() => Number(sessionStorage.getItem(HIST_MAX)) || 0);
+  useEffect(() => {
+    setMax(m => { const n = type === 'POP' ? Math.max(m, idx) : idx; try { sessionStorage.setItem(HIST_MAX, String(n)); } catch { /* storage blocked */ } return n; });
+  }, [loc.key, type, idx]);
+  return { back: idx > 0, fwd: idx < max };
+}
 function TopBar() {
   const { setPaletteOpen, prefs, setPrefs, user } = useApp(); const loc = useLocation(); const extra = useCrumbExtra();
   const item = navFor(loc.pathname); const dark = resolvedTheme(prefs.theme) === 'dark';
-  const themeBtn = useRef<HTMLButtonElement>(null); const [av, setAv] = useState<HTMLButtonElement | null>(null); const [avOpen, setAvOpen] = useState(false); const items = useAccountItems(av);
+  const navigate = useNavigate(); const hist = useInAppHistory(); const themeBtn = useRef<HTMLButtonElement>(null); const [av, setAv] = useState<HTMLButtonElement | null>(null); const [avOpen, setAvOpen] = useState(false); const items = useAccountItems(av);
   return <header className="top">
     <IconButton className="top__menu" variant="ring" label="Open menu" onClick={() => document.documentElement.classList.add('is-nav-open')}><MenuIcon size={18} /></IconButton>
-    <div className="top__hist"><IconButton variant="ring" size="sm" label="Back" onClick={() => history.back()}><ArrowLeft size={16} /></IconButton><IconButton variant="ring" size="sm" label="Forward" onClick={() => history.forward()}><ArrowRight size={16} /></IconButton></div>
+    <div className="top__hist"><IconButton variant="ring" size="sm" label="Back" disabled={!hist.back} onClick={() => navigate(-1)}><ArrowLeft size={16} /></IconButton><IconButton variant="ring" size="sm" label="Forward" disabled={!hist.fwd} onClick={() => navigate(1)}><ArrowRight size={16} /></IconButton></div>
     <nav className="crumbs" aria-label="Breadcrumb">
       {item ? <><span>{item.section}</span>{item.group && <><ChevronRight size={14} /><span>{item.group}</span></>}<ChevronRight size={14} />{extra ? <><A_ to={item.to}>{item.label}</A_><ChevronRight size={14} /><b aria-current="page">{extra}</b></> : <b aria-current="page">{item.label}</b>}</> : <b>{loc.pathname === '/profile' ? 'My profile' : 'VendTech24'}</b>}
     </nav>
@@ -297,11 +309,11 @@ function Palette() {
   return createPortal(<div className="layer" style={{ position: 'fixed', inset: 0, zIndex: 74 }}>
     <div ref={scrim} className="scrim" onClick={() => setPaletteOpen(false)} />
     <div ref={ref} className="finder" role="dialog" aria-modal="true" aria-label="Search" onKeyDown={e => { if (e.key === 'Escape') setPaletteOpen(false); if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(hits.length - 1, h + 1)); } if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(0, h - 1)); } if (e.key === 'Enter' && hits[hi]) run(hits[hi]); }}>
-      <div className="finder__in"><Search size={20} /><input ref={input} value={q} onChange={e => { setQ(e.target.value); setHi(0); }} placeholder="Search pages, machines, products, orders…" aria-label="Search" role="combobox" aria-expanded aria-controls="finder-list" aria-activedescendant={`hit-${hi}`} /><span className="kbd">Esc</span></div>
+      <div className="finder__in"><Search size={20} /><input ref={input} value={q} onChange={e => { setQ(e.target.value); setHi(0); }} placeholder="Search pages, machines, products, orders…" aria-label="Search" role="combobox" aria-expanded aria-controls="finder-list" aria-activedescendant={`hit-${hi}`} /><IconButton variant="ring" size="sm" label="Close search" onClick={() => setPaletteOpen(false)}><X size={16} /></IconButton></div>
       <div ref={list} id="finder-list" className="finder__list" role="listbox">
         {hits.length ? hits.map((h, i) => { const head = h.group !== lastGroup; lastGroup = h.group; return <div key={i}>{head && <div className="finder__group">{h.group}</div>}<div id={`hit-${i}`} role="option" aria-selected={i === hi} className="finder__item" onMouseMove={() => setHi(i)} onClick={() => run(h)}><span className="finder__ico">{h.icon}</span><span className="cell__text grow"><b style={{ fontWeight: 600 }}>{h.label}</b>{h.sub && <small>{h.sub}</small>}</span><CornerDownLeft size={15} /></div></div>; }) : <Empty title="No matches" text="Try a machine code, product name, SKU or order number." />}
       </div>
-      <div className="finder__foot"><span><span className="kbd">↑</span> <span className="kbd">↓</span> move</span><span><span className="kbd">↵</span> open</span><span><span className="kbd"><Command size={11} />K</span> toggle</span></div>
+      <div className="finder__foot"><Button size="sm" onClick={() => setPaletteOpen(false)}>Cancel</Button></div>
     </div>
   </div>, host);
 }

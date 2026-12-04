@@ -75,6 +75,7 @@ export function slideIndicator(ind: HTMLElement | null, target: HTMLElement | nu
   if (!ind) return;
   const p = ind.parentElement!;
   if (!target || !target.offsetWidth) { gsap.set(ind, { opacity: 0 }); return; }
+  if (line) ind.style.width = '0px'; else ind.style.height = '0px';   // its own old size must not stretch the area it measures
   const W = p.scrollWidth, H = p.scrollHeight;
   const next: Box = line
     ? { t: 0, b: 0, l: target.offsetLeft, r: W - target.offsetLeft - target.offsetWidth }

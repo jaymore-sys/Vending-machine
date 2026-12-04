@@ -569,3 +569,28 @@ dialog.dlg::backdrop{background:transparent}
 html.is-rail .brand__img{width:46px;height:46px;object-fit:cover;object-position:0 50%}
 @media (width>=961px) and (width<=1279px){.brand__img{width:46px;height:46px;object-fit:cover;object-position:0 50%}}
 @media (width<=760px){.brand__img--lg{width:150px}}
+
+/* ---- client feedback 4 Dec 2026 ---- */
+/* search finder: no focus outline on its input (the open dialog and caret show focus); Cancel in the footer */
+.finder__in input:focus-visible{outline:none}
+.finder__foot{justify-content:flex-end}
+/* icon rail: brand toggle, warehouse switcher and search share the nav items' tile (full width, 40 px, same radius / surface) */
+html.is-rail :is(.side__fold,.switcher,.side__search){width:100%;height:40px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line)}
+html.is-rail :is(.side__fold,.switcher,.side__search):hover{background:var(--card-3);box-shadow:inset 0 0 0 1px var(--line-2)}
+html.is-rail .switcher__logo{width:28px;height:28px;border-radius:8px}
+@media (width>=961px) and (width<=1279px){
+  :is(.switcher,.side__search){width:100%;height:40px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line)}
+  .switcher__logo{width:28px;height:28px;border-radius:8px}
+}
+/* split button: main action and its dropdown are two separate buttons with a gap, each fully rounded */
+.split{gap:6px}
+.split>.btn:first-child,.split>.btn:last-child{border-radius:var(--r-md);margin-left:0}
+/* a field's control keeps its own height when a neighbour in the grid row is taller (hint / error) */
+.field{align-content:start}
+.field>.seg{min-height:42px} .field>.seg button{height:36px;flex:1;justify-content:center}
+/* phone cards: two equal columns, numbers read left like every other value */
+@media (width<=760px){
+  .tx--cards tr{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tx--cards td.num{text-align:left}
+  .tx--cards td.tx__more{justify-self:end}
+}
