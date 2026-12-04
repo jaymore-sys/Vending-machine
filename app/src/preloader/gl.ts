@@ -2,10 +2,11 @@
 // supplied 4 Dec 2026; compressed copy) lit by an environment map, in three short beats captioned in #boot .s:
 //   1 online  — the machine powers up (cabinet LEDs and products light, the touchscreen boots)
 //   2 select  — Roar is picked on the touchscreen; the screen shows a UPI QR and a phone scans it
-//   3 paid    — the screen confirms the payment, and the camera flies to the Valencia logo on the crown
+//   3 vend    — the screen confirms the payment; the coil pushes the front Roar off shelf 5 and it drops behind the glass,
+//               then the camera flies to the Valencia logo on the crown
 // The camera stops with the logo centred at exactly `logoWidth()` px, where main.tsx cuts to the #boot-logo <img> and
 // reveals the app. A click, tap or key press skips to the fly-in. Scene units are metres; the machine stands on y = 0 and
-// faces +z (front ≈ z 0.45). The camera moves on one time-parametrised spline (no speed jumps between beats). About 5.8 s.
+// faces +z (front ≈ z 0.45). The camera moves on one time-parametrised spline (no speed jumps between beats). About 7 s.
 // Lazy chunk: only loaded when index.html's pre-paint script picked data-boot="gl" (WebGL2, enough memory / cores, no
 // reduced motion). main.tsx falls back to the CSS preloader if this throws or takes too long.
 import * as THREE from 'three';
@@ -14,11 +15,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const MODEL = '/preloader/models/vending-machine.glb';
-const PRODUCT = 'Roar', PRICE = '₹40';
+const PRODUCT = 'Roar', PRICE = '₹40', VEND = 'Roar_shelf_5_slot_3_depth_';
+const DEPTH_PITCH = 0.16, SHELF_EDGE_Z = 0.38, GLASS_Z = 0.405, CARD_H = 0.196, FLOOR_Y = 0.36;   // shelf 5 front edge, glass, item, bin
 const LOGO = { w: 0.7, x: -0.009, y: 2.17, z: 0.4495 };                  // our logo on the crown sign (texture aspect 960 × 334)
 const FOV = 30;
 // timeline (s); any click / key skips to the fly-in
-const T_ON = 0.3, T_SELECT = 1.3, T_QR = 1.8, T_PHONE = 1.9, T_PAID = 2.9, T_PHONE_OUT = 3.4, T_EXIT = 3.9, EXIT_DUR = 1.9;
+const T_ON = 0.3, T_SELECT = 1.3, T_QR = 1.8, T_PHONE = 1.9, T_PAID = 2.9, T_PHONE_OUT = 3.4, T_PUSH = 3.3, PUSH_DUR = 0.9, T_EXIT = 5.0, EXIT_DUR = 1.9;
 
 const ease = { out3: (t: number) => 1 - (1 - t) ** 3, inOut3: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2), inOut2: (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2) };
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
@@ -88,6 +90,9 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   const leds: THREE.MeshStandardMaterial[] = [];
   machine.traverse(o => { if (o.name.startsWith('Cabinet_LED')) { const m = meshOf(o).material; if (!leds.includes(m)) leds.push(m); } });
 
+  // the vend column: depth 0 is vended, 1 and 2 move up one pitch as the coil turns
+  const column = [0, 1, 2].map(k => find(VEND + k)), columnZ = column.map(o => o.position.z), vendItem = column[0];
+
   // ---- crown sign: plain white panel + our logo (unlit, untoned: matches the #boot-logo pixels at the cut) ----
   const sign = meshOf<THREE.MeshBasicMaterial>(find('Valencia_Nutrition_brand_sign'));
   sign.material = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
@@ -131,7 +136,7 @@ export async function prepare(host: HTMLElement): Promise<Show> {
       g.fillStyle = '#2f7a63'; g.beginPath(); g.arc(SW / 2, 560, 130, 0, Math.PI * 2); g.fill();
       g.strokeStyle = '#ffffff'; g.lineWidth = 26; g.lineCap = 'round'; g.lineJoin = 'round';
       g.beginPath(); g.moveTo(240, 565); g.lineTo(285, 610); g.lineTo(370, 515); g.stroke();
-      g.fillStyle = '#101614'; g.font = '800 48px system-ui, sans-serif'; g.fillText(`Enjoy your ${PRODUCT}`, SW / 2, 800);
+      g.fillStyle = '#101614'; g.font = '800 48px system-ui, sans-serif'; g.fillText(`Dispensing ${PRODUCT}…`, SW / 2, 800);
     }
     scrTex.needsUpdate = true;
   };
@@ -180,12 +185,13 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   const top = crownTop, centre = new THREE.Vector3(0, top / 2, 0);
   const fitR = () => { const t = Math.tan(THREE.MathUtils.degToRad(FOV / 2)); return Math.max(top / 2 / 0.64 / t, 0.62 / (t * camera.aspect * 0.8)); };
   const pose = (c: THREE.Vector3, yaw: number, pitch: number, R: number, out: THREE.Vector3) => out.set(c.x + R * Math.sin(yaw) * Math.cos(pitch), c.y + R * Math.sin(pitch), c.z + R * Math.cos(yaw) * Math.cos(pitch));
-  const TOP_VIEW = new THREE.Vector3(0, 1.75, 0.3);
-  // [t, yaw, pitch, distance (× fit), look-at x, y, z]: overview → the touchscreen → up toward the sign
+  const SHELF = new THREE.Vector3(-0.05, 0.86, 0.42), DROP = new THREE.Vector3(-0.05, 0.74, 0.42), TOP_VIEW = new THREE.Vector3(0, 1.75, 0.3);
+  // [t, yaw, pitch, distance (× fit), look-at x, y, z]: overview → the touchscreen → the shelf and the drop → up toward the sign
   const KEYS: number[][] = [
     [0, 0.9, 0.16, 1.3, ...centre.toArray()], [1.2, 0.5, 0.08, 0.9, ...centre.toArray()],
-    [2.2, 0.3, 0.04, 0.21, ...SCREEN.toArray()], [3.2, 0.26, 0.03, 0.2, ...SCREEN.toArray()],
-    [T_EXIT, 0.3, 0.1, 0.5, ...TOP_VIEW.toArray()],
+    [2.2, 0.3, 0.04, 0.21, ...SCREEN.toArray()], [3.0, 0.26, 0.03, 0.2, ...SCREEN.toArray()],
+    [3.7, 0.14, 0.02, 0.21, ...SHELF.toArray()], [4.4, 0.12, 0.0, 0.24, ...DROP.toArray()],
+    [T_EXIT, 0.22, 0.06, 0.4, ...TOP_VIEW.toArray()],
   ];
   // monotone tangents: a value held between two keys stays held (no overshoot), turns ease through the key
   const tan = KEYS.map((k, i) => k.map((_, c) => {
@@ -206,6 +212,20 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   // ---- timeline ----
   const freeze = Number(new URLSearchParams(location.search).get('boot-t')) || 0;   // QA: hold the show at this time (s)
   const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3(), exitFrom = { p: new THREE.Vector3(), t: new THREE.Vector3() };
+  // ---- the vend: coil push, tip off the shelf edge, drop behind the glass (the lower front panel hides the landing) ----
+  const fall = { on: false, t0: 0, z0: 0 }, G = 9.81 * 0.6;
+  const vendHome = vendItem.position.clone(), vendQ = vendItem.quaternion.clone();
+  const placeVend = (t: number, cp: number) => {
+    const z0 = vendHome.z + cp * DEPTH_PITCH;
+    if (!fall.on && z0 > SHELF_EDGE_Z - 0.02) { fall.on = true; fall.t0 = t; fall.z0 = z0; }
+    if (!fall.on) { vendItem.position.set(vendHome.x, vendHome.y, z0); vendItem.quaternion.copy(vendQ); return; }
+    const tau = t - fall.t0, tip = ease.inOut2(clamp01(tau / 0.3)), fallT = Math.max(0, tau - 0.2);
+    const ang = tip * 0.42 + fallT * 1.8;
+    const z = Math.min(fall.z0 + tip * 0.03 + fallT * 0.05, GLASS_Z - Math.sin(Math.min(ang, 1.4)) * CARD_H * 0.5 - 0.01);
+    vendItem.position.set(vendHome.x + Math.sin(fallT * 7) * 0.006, Math.max(vendHome.y - 0.5 * G * fallT * fallT - tip * 0.03, FLOOR_Y), z);
+    vendItem.rotation.set(ang, 0, Math.sin(fallT * 5) * 0.12);
+  };
+
   const p1 = new THREE.Vector3(), t1 = new THREE.Vector3(), ctrl = new THREE.Vector3();
   let logoW = () => 300, exiting = false, exitAt = T_EXIT, said = '', paid = false;
   const cap = host.querySelector<HTMLElement>('.s'); cap?.setAttribute('aria-live', 'off');   // visual story; #boot's status label stays the announcement
@@ -234,7 +254,11 @@ export async function prepare(host: HTMLElement): Promise<Show> {
     phone.visible = ph > 0.001; phone.position.lerpVectors(PHONE_FROM, QR_AT, ph);
     phone.rotation.set(-0.1 * ph, -0.55 + 0.45 * ph, 0.25 * (1 - ph) - 0.05);
     if (t >= T_PAID !== paid) phoneScreen((paid = t >= T_PAID));
-    say(t < T_SELECT ? 'Machine VM-0001 is online' : t < T_PAID ? `${PRODUCT} selected · paying ${PRICE} by UPI` : 'Paid · sale synced to your dashboard');
+    say(t < T_SELECT ? 'Machine VM-0001 is online' : t < T_PAID ? `${PRODUCT} selected · paying ${PRICE} by UPI` : t < T_EXIT ? `Paid · dispensing ${PRODUCT}` : 'Sale synced to your dashboard');
+    // 3 · vend: the coil turns once; the column moves up one pitch and the front item drops
+    const cp = ease.inOut2(clamp01((t - T_PUSH) / PUSH_DUR));
+    column.forEach((o, k) => { if (k > 0) o.position.z = columnZ[k] + cp * DEPTH_PITCH; });
+    placeVend(t, cp);
   };
 
   // compile every shader and upload every texture before the first visible frame (no hitch when it appears)
