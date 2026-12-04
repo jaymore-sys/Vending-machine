@@ -1,14 +1,11 @@
 // WebGL preloader (three.js): the Valencia Nutrition vending machine model (public/preloader/models/vending-machine.glb,
-// supplied 4 Dec 2026; compressed copy) lit by an environment map, telling what VendTech24 does in five slow beats,
-// captioned in #boot .s:
-//   1 online   — the machine powers up (cabinet LEDs and products light, the touchscreen boots), its antenna pings
-//   2 select   — Roar is picked on the touchscreen; the screen shows a UPI QR
-//   3 payment  — a phone scans the QR; the screen says Paid
-//   4 dispense — the coil pushes the front Roar forward; it tips off the shelf and drops; the PUSH flap lifts to show it
-//   5 synced   — the sale streams up from the touchscreen to the antenna as data, and the camera flies to the Valencia logo
+// supplied 4 Dec 2026; compressed copy) lit by an environment map, in three short beats captioned in #boot .s:
+//   1 online  — the machine powers up (cabinet LEDs and products light, the touchscreen boots)
+//   2 select  — Roar is picked on the touchscreen; the screen shows a UPI QR and a phone scans it
+//   3 paid    — the screen confirms the payment, and the camera flies to the Valencia logo on the crown
 // The camera stops with the logo centred at exactly `logoWidth()` px, where main.tsx cuts to the #boot-logo <img> and
 // reveals the app. A click, tap or key press skips to the fly-in. Scene units are metres; the machine stands on y = 0 and
-// faces +z (front ≈ z 0.45). The camera moves on one time-parametrised spline (no speed jumps between beats).
+// faces +z (front ≈ z 0.45). The camera moves on one time-parametrised spline (no speed jumps between beats). About 5.8 s.
 // Lazy chunk: only loaded when index.html's pre-paint script picked data-boot="gl" (WebGL2, enough memory / cores, no
 // reduced motion). main.tsx falls back to the CSS preloader if this throws or takes too long.
 import * as THREE from 'three';
@@ -17,14 +14,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const MODEL = '/preloader/models/vending-machine.glb';
-const VEND = 'Roar_shelf_5_slot_3_depth_', PRODUCT = 'Roar', PRICE = '₹40';
-const DEPTH_PITCH = 0.16, SHELF_EDGE = { y: 0.877, z: 0.38 }, GLASS_Z = 0.405, CARD_H = 0.196;
-const BIN = new THREE.Vector3(-0.055, 0.365, 0.452);                       // behind the PUSH flap
+const PRODUCT = 'Roar', PRICE = '₹40';
 const LOGO = { w: 0.7, x: -0.009, y: 2.17, z: 0.4495 };                  // our logo on the crown sign (texture aspect 960 × 334)
 const FOV = 30;
-// timeline (s) — deliberately unhurried; any click / key skips to the fly-in
-const T_ON = 0.5, T_PING = 1.1, T_SELECT = 2.4, T_QR = 3.0, T_PHONE = 3.2, T_PAID = 4.6, T_PHONE_OUT = 5.3,
-  T_PUSH = 5.5, PUSH_DUR = 1.7, T_FLAP = 7.7, FLAP_DUR = 0.9, T_SYNC = 8.6, T_EXIT = 10.2, EXIT_DUR = 2.4;
+// timeline (s); any click / key skips to the fly-in
+const T_ON = 0.3, T_SELECT = 1.3, T_QR = 1.8, T_PHONE = 1.9, T_PAID = 2.9, T_PHONE_OUT = 3.4, T_EXIT = 3.9, EXIT_DUR = 1.9;
 
 const ease = { out3: (t: number) => 1 - (1 - t) ** 3, inOut3: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2), inOut2: (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2) };
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
@@ -94,11 +88,6 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   const leds: THREE.MeshStandardMaterial[] = [];
   machine.traverse(o => { if (o.name.startsWith('Cabinet_LED')) { const m = meshOf(o).material; if (!leds.includes(m)) leds.push(m); } });
 
-  // the vend column: depth 0 is vended, 1 and 2 move up one pitch as the coil turns
-  const column = [0, 1, 2].map(k => find(VEND + k));
-  const columnZ = column.map(o => o.position.z);
-  const vendItem = column[0];
-
   // ---- crown sign: plain white panel + our logo (unlit, untoned: matches the #boot-logo pixels at the cut) ----
   const sign = meshOf<THREE.MeshBasicMaterial>(find('Valencia_Nutrition_brand_sign'));
   sign.material = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
@@ -112,7 +101,7 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   const scrCanvas = document.createElement('canvas'); scrCanvas.width = SW; scrCanvas.height = SH;
   const scrTex = new THREE.CanvasTexture(scrCanvas); scrTex.colorSpace = THREE.SRGBColorSpace; scrTex.anisotropy = aniso;
   screen.material = new THREE.MeshBasicMaterial({ map: scrTex, toneMapped: false });
-  type Scr = 'off' | 'menu' | 'select' | 'qr' | 'paid' | 'collect';
+  type Scr = 'off' | 'menu' | 'select' | 'qr' | 'paid';
   let scrState: Scr | '' = '';
   const ROAR_TILE = { x: 28, y: 900, w: 258, h: 304 };   // menu layout (upright): Roar is the bottom-left tile
   const drawScreen = (s: Scr) => {
@@ -137,20 +126,16 @@ export async function prepare(host: HTMLElement): Promise<Show> {
       g.fillStyle = '#101614'; g.font = '800 120px system-ui, sans-serif'; g.fillText(PRICE, SW / 2, 400);
       qr(g, 110, 560, 380);
       g.fillStyle = '#5b6862'; g.font = '700 34px system-ui, sans-serif'; g.fillText('Any UPI app', SW / 2, 1060);
-    } else if (s === 'paid' || s === 'collect') {
-      card(s === 'paid' ? 'PAYMENT RECEIVED' : 'ENJOY!', s === 'paid' ? `${PRICE} via UPI` : 'Thank you');
+    } else if (s === 'paid') {
+      card('PAYMENT RECEIVED', `${PRICE} via UPI`);
       g.fillStyle = '#2f7a63'; g.beginPath(); g.arc(SW / 2, 560, 130, 0, Math.PI * 2); g.fill();
       g.strokeStyle = '#ffffff'; g.lineWidth = 26; g.lineCap = 'round'; g.lineJoin = 'round';
-      g.beginPath(); if (s === 'paid') { g.moveTo(240, 565); g.lineTo(285, 610); g.lineTo(370, 515); } else { g.moveTo(SW / 2, 490); g.lineTo(SW / 2, 625); g.moveTo(SW / 2 - 55, 575); g.lineTo(SW / 2, 630); g.lineTo(SW / 2 + 55, 575); } g.stroke();
-      g.fillStyle = '#101614'; g.font = '800 48px system-ui, sans-serif'; g.fillText(s === 'paid' ? `Dispensing ${PRODUCT}…` : 'Collect below', SW / 2, 800);
+      g.beginPath(); g.moveTo(240, 565); g.lineTo(285, 610); g.lineTo(370, 515); g.stroke();
+      g.fillStyle = '#101614'; g.font = '800 48px system-ui, sans-serif'; g.fillText(`Enjoy your ${PRODUCT}`, SW / 2, 800);
     }
     scrTex.needsUpdate = true;
   };
   drawScreen('off');
-
-  // ---- PUSH flap: hinge on its top edge so it can lift ----
-  const flap = find('PUSH_collection_flap');
-  const hinge = new THREE.Group(); hinge.position.copy(flap.position).add(new THREE.Vector3(0, 0.13, 0)); machine.add(hinge); hinge.attach(flap);
 
   // ---- phone (UPI payment at the screen) ----
   const phoneCanvas = document.createElement('canvas'); phoneCanvas.width = 360; phoneCanvas.height = 740;
@@ -179,27 +164,8 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   const SCREEN = screen.getWorldPosition(new THREE.Vector3());
   const QR_AT = SCREEN.clone().add(new THREE.Vector3(0, -0.02, 0.13)), PHONE_FROM = new THREE.Vector3(1.0, 0.9, 0.95);
 
-  // ---- antenna on the crown, signal pings and the data stream (sale → cloud) ----
-  const crownTop = new THREE.Box3().setFromObject(find('Valencia_illuminated_crown')).max.y;
-  const ANT = new THREE.Vector3(0.42, crownTop + 0.09, -0.25);
-  const antMat = new THREE.MeshStandardMaterial({ color: '#1e2523', metalness: 0.5, roughness: 0.4 });
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); scene.add(m); return m; };
-  add(new THREE.CylinderGeometry(0.007, 0.01, 0.09, 10), antMat, ANT.x, crownTop + 0.045, ANT.z);
-  const tipMat = new THREE.MeshBasicMaterial({ color: '#3a4441', toneMapped: false });
-  add(new THREE.SphereGeometry(0.013, 16, 12), tipMat, ANT.x, ANT.y, ANT.z);
-  const SIGNAL = new THREE.Color('#3fae86'), LIME = new THREE.Color('#c9ec5e'), TIP_OFF = new THREE.Color('#3a4441');   // reads on light and dark backgrounds
-  const ringMats = [0, 1, 2].map(() => new THREE.MeshBasicMaterial({ color: SIGNAL, transparent: true, opacity: 0, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
-  const rings = ringMats.map(m => { const r = add(new THREE.RingGeometry(0.9, 1, 48), m, ANT.x, ANT.y, ANT.z); r.renderOrder = 5; return r; });
-  const dotTex = canvasTex(64, 64, g => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.3, '#ffffffaa'); gr.addColorStop(1, '#ffffff00'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); });
-  const N_DOTS = 56, dotPos = new Float32Array(N_DOTS * 3), dotCol = new Float32Array(N_DOTS * 4);
-  const dotGeo = new THREE.BufferGeometry(); dotGeo.setAttribute('position', new THREE.BufferAttribute(dotPos, 3)); dotGeo.setAttribute('color', new THREE.BufferAttribute(dotCol, 4));
-  const dots = new THREE.Points(dotGeo, new THREE.PointsMaterial({ map: dotTex, size: 0.07, vertexColors: true, transparent: true, depthWrite: false, toneMapped: false }));
-  dots.frustumCulled = false; dots.renderOrder = 6; scene.add(dots);
-  const DATA_FROM = SCREEN.clone().add(new THREE.Vector3(0, 0.05, 0.03)), DATA_CTRL = new THREE.Vector3(0.95, crownTop + 0.25, 0.45);
-  const ping = (t: number, at: number) => ringMats.forEach((m, i) => {   // three rings leave the antenna tip, 0.22 s apart
-    const k = (t - at - i * 0.22) / 1.2, on = k > 0 && k < 1;
-    m.opacity = on ? (1 - k) * 0.9 : 0; rings[i].scale.setScalar(on ? 0.02 + ease.out3(k) * 0.26 : 0.0001);
-  });
+  const crownTop = new THREE.Box3().setFromObject(find('Valencia_illuminated_crown')).max.y;
 
   // ---- lights: key, rim, sky, the cabinet's own lamp; ground contact shadow ----
   const key = new THREE.DirectionalLight('#ffffff', 1.5); key.position.set(3, 4, 5); scene.add(key);
@@ -211,16 +177,15 @@ export async function prepare(host: HTMLElement): Promise<Show> {
   shadow.rotation.x = -Math.PI / 2;
 
   // ---- camera: one spline through the beats, parametrised by time (Hermite with time-scaled tangents) ----
-  const top = Math.max(ANT.y, crownTop), centre = new THREE.Vector3(0, top / 2, 0);
+  const top = crownTop, centre = new THREE.Vector3(0, top / 2, 0);
   const fitR = () => { const t = Math.tan(THREE.MathUtils.degToRad(FOV / 2)); return Math.max(top / 2 / 0.64 / t, 0.62 / (t * camera.aspect * 0.8)); };
   const pose = (c: THREE.Vector3, yaw: number, pitch: number, R: number, out: THREE.Vector3) => out.set(c.x + R * Math.sin(yaw) * Math.cos(pitch), c.y + R * Math.sin(pitch), c.z + R * Math.cos(yaw) * Math.cos(pitch));
-  const SHELF = new THREE.Vector3(-0.05, 0.86, 0.42), DROP = new THREE.Vector3(-0.05, 0.74, 0.42), BIN_VIEW = new THREE.Vector3(-0.04, 0.5, 0.45), TOP_VIEW = new THREE.Vector3(0, 1.8, 0.3);
-  // [t, yaw, pitch, distance (× fit), look-at x, y, z]: overview → the touchscreen → the shelf and the drop → the bin → up to the sign
+  const TOP_VIEW = new THREE.Vector3(0, 1.75, 0.3);
+  // [t, yaw, pitch, distance (× fit), look-at x, y, z]: overview → the touchscreen → up toward the sign
   const KEYS: number[][] = [
-    [0, 0.95, 0.16, 1.35, ...centre.toArray()], [1.9, 0.5, 0.08, 1.0, ...centre.toArray()],
-    [3.3, 0.3, 0.04, 0.21, ...SCREEN.toArray()], [5.0, 0.24, 0.03, 0.2, ...SCREEN.toArray()],
-    [6.0, 0.14, 0.02, 0.21, ...SHELF.toArray()], [6.9, 0.12, 0.0, 0.24, ...DROP.toArray()],
-    [8.2, 0.2, 0.03, 0.3, ...BIN_VIEW.toArray()], [T_EXIT, 0.42, 0.12, 0.68, ...TOP_VIEW.toArray()],
+    [0, 0.9, 0.16, 1.3, ...centre.toArray()], [1.2, 0.5, 0.08, 0.9, ...centre.toArray()],
+    [2.2, 0.3, 0.04, 0.21, ...SCREEN.toArray()], [3.2, 0.26, 0.03, 0.2, ...SCREEN.toArray()],
+    [T_EXIT, 0.3, 0.1, 0.5, ...TOP_VIEW.toArray()],
   ];
   // monotone tangents: a value held between two keys stays held (no overshoot), turns ease through the key
   const tan = KEYS.map((k, i) => k.map((_, c) => {
@@ -238,33 +203,13 @@ export async function prepare(host: HTMLElement): Promise<Show> {
     pose(outTgt, cam[1], cam[2], R * cam[3], outPos);
   };
 
-  // ---- the vend: coil push, tip off the shelf edge, drop behind the glass, then shown in the bin ----
-  const fall = { on: false, t0: 0, z0: 0 };
-  const G = 9.81 * 0.45;   // a touch under real gravity: still reads as a drop, slow enough to follow
-  const vendHome = vendItem.position.clone(), vendQ = vendItem.quaternion.clone();
-  const placeVend = (t: number, cp: number) => {
-    if (!fall.on && vendHome.z + cp * DEPTH_PITCH > SHELF_EDGE.z - 0.02) { fall.on = true; fall.t0 = t; fall.z0 = vendHome.z + cp * DEPTH_PITCH; }
-    if (!fall.on) { vendItem.position.set(vendHome.x, vendHome.y, vendHome.z + cp * DEPTH_PITCH); vendItem.quaternion.copy(vendQ); return; }
-    const tau = t - fall.t0;
-    if (t >= T_FLAP - 0.15) {   // landed: sitting in the bin, waiting behind the flap
-      vendItem.position.copy(BIN); vendItem.rotation.set(-0.08, 0.1, 0.06); return;
-    }
-    // tip forward over the edge (≈0.35 s), then fall, still turning, sliding down the inside of the glass
-    const tip = ease.inOut2(clamp01(tau / 0.35)), fallT = Math.max(0, tau - 0.25);
-    const ang = tip * 0.42 + fallT * 1.6;
-    const y = vendHome.y - 0.5 * G * fallT * fallT - tip * 0.03;
-    const z = Math.min(fall.z0 + tip * 0.03 + fallT * 0.05, GLASS_Z - Math.sin(Math.min(ang, 1.4)) * CARD_H * 0.5 - 0.01);
-    vendItem.position.set(vendHome.x + Math.sin(fallT * 7) * 0.006, Math.max(y, BIN.y), z);
-    vendItem.rotation.set(ang, 0, Math.sin(fallT * 5) * 0.12);
-  };
-
   // ---- timeline ----
   const freeze = Number(new URLSearchParams(location.search).get('boot-t')) || 0;   // QA: hold the show at this time (s)
   const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3(), exitFrom = { p: new THREE.Vector3(), t: new THREE.Vector3() };
-  const p1 = new THREE.Vector3(), t1 = new THREE.Vector3(), ctrl = new THREE.Vector3(), v3 = new THREE.Vector3();
+  const p1 = new THREE.Vector3(), t1 = new THREE.Vector3(), ctrl = new THREE.Vector3();
   let logoW = () => 300, exiting = false, exitAt = T_EXIT, said = '', paid = false;
   const cap = host.querySelector<HTMLElement>('.s'); cap?.setAttribute('aria-live', 'off');   // visual story; #boot's status label stays the announcement
-  const say = (s: string) => { if (s === said || !cap) return; said = s; cap.textContent = s; cap.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.16,1,.3,1)' }); };
+  const say = (s: string) => { if (s === said || !cap) return; said = s; cap.textContent = s; cap.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 400, easing: 'cubic-bezier(.16,1,.3,1)' }); };
   const update = (t: number) => {
     // camera: slow orbit and dolly through the beats, then the fly-in to the logo
     camAt(Math.min(t, T_EXIT), fitR(), camPos, camTgt);
@@ -279,32 +224,17 @@ export async function prepare(host: HTMLElement): Promise<Show> {
     }
     camera.position.copy(camPos); camera.lookAt(camTgt);
 
-    // 1 · online: a soft flicker, then everything lights; the antenna pings
-    const pw = t < T_ON ? 0 : t < T_ON + 0.1 ? 0.6 : t < T_ON + 0.18 ? 0.2 : ease.out3(clamp01((t - T_ON - 0.18) / 0.6)) * 0.4 + 0.6;
+    // 1 · online: a soft flicker, then everything lights
+    const pw = t < T_ON ? 0 : t < T_ON + 0.08 ? 0.6 : t < T_ON + 0.15 ? 0.2 : ease.out3(clamp01((t - T_ON - 0.15) / 0.5)) * 0.4 + 0.6;
     lamp.intensity = 1.2 * pw; leds.forEach(m => (m.emissiveIntensity = pw));
     productMats.forEach(m => m.color.lerpColors(DIM, WHITE, pw));
-    tipMat.color.lerpColors(TIP_OFF, LIME, t > T_PING ? 0.6 + 0.4 * Math.cos((t - T_PING) * 4) : 0);
-    ping(t, T_PING); if (t > T_SYNC) ping(t, T_SYNC + 0.9);
     // 2 · select → 3 · pay: the touchscreen follows the order; a phone scans the QR
-    drawScreen(t < T_ON + 0.2 ? 'off' : t < T_SELECT ? 'menu' : t < T_QR ? 'select' : t < T_PAID ? 'qr' : t < T_FLAP ? 'paid' : 'collect');
-    const ph = t < T_PHONE_OUT ? ease.inOut3(clamp01((t - T_PHONE) / 1.0)) : 1 - ease.inOut3(clamp01((t - T_PHONE_OUT) / 0.9));
+    drawScreen(t < T_ON + 0.15 ? 'off' : t < T_SELECT ? 'menu' : t < T_QR ? 'select' : t < T_PAID ? 'qr' : 'paid');
+    const ph = t < T_PHONE_OUT ? ease.inOut3(clamp01((t - T_PHONE) / 0.7)) : 1 - ease.inOut3(clamp01((t - T_PHONE_OUT) / 0.6));
     phone.visible = ph > 0.001; phone.position.lerpVectors(PHONE_FROM, QR_AT, ph);
     phone.rotation.set(-0.1 * ph, -0.55 + 0.45 * ph, 0.25 * (1 - ph) - 0.05);
     if (t >= T_PAID !== paid) phoneScreen((paid = t >= T_PAID));
-    say(t < T_SELECT ? 'Machine VM-0001 is online' : t < T_PAID ? `${PRODUCT} selected · paying ${PRICE} by UPI` : t < T_FLAP ? `Paid · dispensing ${PRODUCT}` : t < T_SYNC ? 'Ready to collect' : 'Sale synced to your dashboard');
-    // 4 · dispense: the coil turns once; the column moves up one pitch and the front item leaves the shelf
-    const cp = ease.inOut2(clamp01((t - T_PUSH) / PUSH_DUR));
-    column.forEach((o, k) => { if (k > 0) o.position.z = columnZ[k] + cp * DEPTH_PITCH; });
-    placeVend(t, cp);
-    hinge.rotation.x = -0.95 * ease.inOut3(clamp01((t - T_FLAP) / FLAP_DUR));
-    // 5 · synced: the sale streams from the touchscreen up to the antenna
-    for (let i = 0; i < N_DOTS; i++) {
-      const u = (t - T_SYNC - (i / N_DOTS) * 0.8) / 1.0, on = u > 0 && u < 1, w = on ? Math.sin(u * Math.PI) : 0, a = 1 - u;
-      v3.copy(DATA_FROM).multiplyScalar(a * a).addScaledVector(DATA_CTRL, 2 * a * u).addScaledVector(ANT, u * u);
-      dotPos.set([v3.x, v3.y, v3.z], i * 3); dotCol.set([SIGNAL.r, SIGNAL.g, SIGNAL.b, w], i * 4);
-    }
-    dotGeo.attributes.position.needsUpdate = true; dotGeo.attributes.color.needsUpdate = true;
-    rings.forEach(r => r.quaternion.copy(camera.quaternion));
+    say(t < T_SELECT ? 'Machine VM-0001 is online' : t < T_PAID ? `${PRODUCT} selected · paying ${PRICE} by UPI` : 'Paid · sale synced to your dashboard');
   };
 
   // compile every shader and upload every texture before the first visible frame (no hitch when it appears)
