@@ -21,7 +21,7 @@
         var d = document.documentElement, n = navigator, gl = false;
         try { gl = !d.dataset.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches && !/[?&]boot=css/.test(location.search) && 'WebGL2RenderingContext' in window && (n.deviceMemory || 8) >= 4 && (n.hardwareConcurrency || 8) >= 4; } catch (e) {}
         if (gl) d.dataset.boot = 'gl';
-        var files = gl ? ['bootea', 'ginger-ale', 'lime-leezure', 'roar-classic', 'titonic-classic'].map(function (f) { return '/preloader/models/' + f + '.glb'; })
+        var files = gl ? ['/preloader/models/vending-machine.glb']
                        : ['bootea', 'ginger-ale', 'lime-leezure', 'roar-classic'].map(function (f) { return '/preloader/' + f + '.webp'; });
         files.forEach(function (href) { var l = document.createElement('link'); l.rel = 'preload'; l.href = href; l.as = gl ? 'fetch' : 'image'; if (gl) l.crossOrigin = 'anonymous'; document.head.appendChild(l); });
       })();

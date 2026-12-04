@@ -58,8 +58,8 @@ const router = createBrowserRouter([
 const idle = (f: () => void) => ('requestIdleCallback' in window ? (window as Window & { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(f) : setTimeout(f, 800));
 // Preloader, every full page load. The app mounts at once underneath (render, data, page code finish while the machine vends)
 // and its entrance animations wait at the motion gate. Two renderers, one ending:
-//  · WebGL (src/preloader/gl.ts, lazy): modelled machine, real can models, a can tumbles into the bin, the camera flies to
-//    the logo on the header sign. Chosen by index.html's pre-paint script (data-boot="gl") on capable devices.
+//  · WebGL (src/preloader/gl.ts, lazy): the Valencia vending-machine model sells a Roar (select, UPI, dispense, sync),
+//    then the camera flies to the logo on the crown sign. Chosen by index.html's pre-paint script (data-boot="gl") on capable devices.
 //  · CSS 3D (index.html #boot .scene): instant first frame, and the fallback when WebGL is unavailable, fails or is slow.
 // Both stop with the sign logo centred at LOGO_W px, where it cuts to #boot-logo; the preloader fades, the app zooms in and
 // the logo flies to the brand slot (top left). Reduced motion: no show, the preloader just fades.
@@ -135,4 +135,4 @@ else if (html.dataset.boot === 'gl') {
     show.play(() => sizeLogo(LOGO_W())).then(() => reveal(show.dispose));
   }).catch(err => { console.warn('WebGL preloader unavailable, using CSS', err); toCss(); });
 } else cssShow(2900 - performance.now());
-setTimeout(quick, 14000);   // watchdog: never leave the app hidden behind the preloader
+setTimeout(quick, 22000);   // watchdog: never leave the app hidden behind the preloader
