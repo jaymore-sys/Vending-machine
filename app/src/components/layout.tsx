@@ -6,10 +6,10 @@ import { Outlet, useLocation, useMatches, useNavigate, useNavigationType, Naviga
 import {
   LayoutDashboard, Bell, Cpu, Activity, Boxes, MapPin, LayoutGrid, Truck, History, Package, Tags, Warehouse as WarehouseIcon, PackagePlus, SlidersHorizontal,
   UserRoundCheck, ScrollText, ShoppingCart, Undo2, CreditCard, FileBarChart, Users, ShieldCheck, Download, Settings, FileClock, UserRound, Search, ChevronRight, ChevronDown,
-  PanelLeftClose, Menu as MenuIcon, ArrowLeft, ArrowRight, Sun, Moon, LogOut, Keyboard, Check, Plus, Home, MoreHorizontal, X, CornerDownLeft, TriangleAlert, Eye, Building2,
+  PanelLeftClose, Menu as MenuIcon, ArrowLeft, ArrowRight, Sun, Moon, LogOut, Keyboard, Check, Plus, Home, MoreHorizontal, X, CornerDownLeft, TriangleAlert, Building2,
 } from 'lucide-react';
 import { useApp, resolvedTheme } from '../state/app';
-import { me, unreadAlerts, warehousesForUser, alertAction, machineScope, all, L } from '../data/api';
+import { me, unreadAlerts, warehousesForUser, alertAction, machineScope, all, L, can } from '../data/api';
 import { db, subscribe, dbVersion } from '../data/db';
 import type { RoleCode } from '../data/types';
 import { gsap, t, E, afterBoot, slideIndicator, splitHeadline, playIntro, ringBell, switchTheme, reduced, tiltRise, rise, press } from '../motion';
@@ -73,6 +73,15 @@ const isGroup = (e: NavItem | NavGroup): e is NavGroup => 'items' in e;
 export const flatNav = () => NAV.flatMap(s => s.entries.flatMap(e => (isGroup(e) ? e.items.map(i => ({ ...i, section: s.label, group: e.label })) : [{ ...e, section: s.label, group: '' }])));
 /** Longest nav prefix that matches the path (used for active state, crumbs and the role guard). */
 export const navFor = (path: string) => flatNav().filter(i => path === i.to || path.startsWith(i.to + '/')).sort((a, b) => b.to.length - a.to.length)[0];
+// Menus also need the API permission (Part 1 §5: hide what the user may not use; the API checks again on every call).
+const NAV_PERM: [string, string][] = [
+  ['/dashboard', 'dashboard.view'], ['/my-day', 'refills.view'], ['/alerts', 'alerts.view'], ['/machines', 'machines.view'], ['/refills', 'refills.view'],
+  ['/inventory/products', 'products.view'], ['/inventory/catalog-settings', 'products.view'], ['/inventory', 'stock.view'], ['/warehouses', 'stock.view'],
+  ['/sales', 'sales.view'], ['/reports', 'reports.view'], ['/admin/users', 'users.view'], ['/admin/roles', 'users.view'],
+  ['/admin/app-updates', 'releases.manage'], ['/admin/settings', 'settings.manage'], ['/admin/audit-log', 'audit.view'],
+];
+export const navPerm = (to: string) => NAV_PERM.find(([p]) => to === p || to.startsWith(p + '/'))?.[1];
+export const canOpen = (i: NavItem, role: RoleCode) => i.roles.includes(role) && (!navPerm(i.to) || can(navPerm(i.to)!));
 export const homeFor = (role: RoleCode) => (role === 'refiller' ? '/my-day' : '/dashboard');
 const ROLE_NAME: Record<RoleCode, string> = { administrator: 'Administrator', admin: 'Admin (client)', warehouse_manager: 'Warehouse manager', refiller: 'Refiller' };
 export const roleName = (r: RoleCode) => ROLE_NAME[r];
@@ -92,7 +101,14 @@ const setCrumb = (s: string) => { if (crumbExtra === s) return; crumbExtra = s; 
 const useCrumbExtra = () => useSyncExternalStore(f => { crumbSubs.add(f); return () => crumbSubs.delete(f); }, () => crumbExtra);
 
 // ---------- Shell ----------
+/** Protected routes: wait for the page-load session check, then the app or the login page (remembering where the user was going). */
 export function Shell() {
+  const { user, authStatus } = useApp(); const loc = useLocation();
+  if (authStatus === 'checking') return null;
+  if (!user) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
+  return <ShellView />;
+}
+function ShellView() {
   const { user } = useApp();
   const nav = useNavigate(), loc = useLocation(), navType = useNavigationType(), matches = useMatches();
   const shell = useRef<HTMLDivElement>(null), view = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null), leaving = useRef(false), first = useRef(true);
@@ -118,9 +134,9 @@ export function Shell() {
   useEffect(() => { if (shell.current) playIntro(shell.current); }, []);
   useEffect(() => { const onScroll = () => document.querySelector('.top')?.classList.toggle('is-scrolled', scrollY > 4); addEventListener('scroll', onScroll, { passive: true }); return () => removeEventListener('scroll', onScroll); }, []);
   useShortcuts(go);
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return null;
   const item = navFor(loc.pathname);
-  const allowed = !item || item.roles.includes(user.role) || loc.pathname === '/profile';
+  const allowed = !item || canOpen(item, user.role) || loc.pathname === '/profile';
   return <GoCtx.Provider value={go}>
     <div ref={shell} className="shell">
       <Sidebar />
@@ -147,7 +163,7 @@ function Sidebar() {
   const navRef = useRef<HTMLElement>(null), pill = useRef<HTMLSpanElement>(null), bar = useRef<HTMLSpanElement>(null), first = useRef(true);
   const active = navFor(loc.pathname)?.to;
   const role = user!.role;
-  const sections = NAV.map(s => ({ ...s, entries: s.entries.map(e => (isGroup(e) ? { ...e, items: e.items.filter(i => i.roles.includes(role)) } : e)).filter(e => (isGroup(e) ? e.items.length > 0 : e.roles.includes(role))) })).filter(s => s.entries.length);
+  const sections = NAV.map(s => ({ ...s, entries: s.entries.map(e => (isGroup(e) ? { ...e, items: e.items.filter(i => canOpen(i, role)) } : e)).filter(e => (isGroup(e) ? e.items.length > 0 : canOpen(e, role))) })).filter(s => s.entries.length);
   const groupOpen = (g: NavGroup) => prefs.groups[g.id] ?? true;
   const place = useCallback((animate: boolean) => {
     const root = navRef.current; if (!root) return;
@@ -209,7 +225,8 @@ function UserCard() {
     <Popover anchor={el} open={open} onClose={() => setOpen(false)} width={250}><Menu items={items} onDone={() => setOpen(false)} /></Popover></>;
 }
 function useAccountItems(anchor: Element | null): MenuItem[] {
-  const { user, prefs, setPrefs, signOut, signIn } = useApp(); const go = useGo();
+  const { user, prefs, setPrefs, signOut } = useApp();
+  const go = useGo();
   const dark = resolvedTheme(prefs.theme) === 'dark';
   const items: MenuItem[] = [
     { heading: user!.email },
@@ -217,8 +234,7 @@ function useAccountItems(anchor: Element | null): MenuItem[] {
     { label: dark ? 'Light theme' : 'Dark theme', icon: dark ? <Sun size={16} /> : <Moon size={16} />, run: () => switchTheme(() => setPrefs({ theme: dark ? 'light' : 'dark' }), anchor) },
     { label: 'Keyboard shortcuts', icon: <Keyboard size={16} />, kbd: '?', run: () => window.dispatchEvent(new Event('vt24:shortcuts')) },
   ];
-  if (import.meta.env.DEV) items.push({ sep: true, label: '' }, { heading: 'View as (dev only)' }, ...(['administrator', 'admin', 'warehouse_manager', 'refiller'] as RoleCode[]).map(r => ({ label: roleName(r), icon: <Eye size={16} />, checked: user!.role === r, disabled: !all.users().some(u => u.role === r && u.status === 'active'), run: () => { signIn(r); go(homeFor(r)); } })));
-  items.push({ sep: true, label: '' }, { label: 'Sign out', icon: <LogOut size={16} />, danger: true, run: () => { signOut(); } });
+  items.push({ sep: true, label: '' }, { label: 'Sign out', icon: <LogOut size={16} />, danger: true, run: () => { void signOut(); } });
   return items;
 }
 
@@ -245,6 +261,7 @@ function TopBar() {
     <nav className="crumbs" aria-label="Breadcrumb">
       {item ? <><span>{item.section}</span>{item.group && <><ChevronRight size={14} /><span>{item.group}</span></>}<ChevronRight size={14} />{extra ? <><A_ to={item.to}>{item.label}</A_><ChevronRight size={14} /><b aria-current="page">{extra}</b></> : <b aria-current="page">{item.label}</b>}</> : <b>{loc.pathname === '/profile' ? 'My profile' : 'VendTech24'}</b>}
     </nav>
+    <span className="sim top__demo" title="Sign-in and your account come from the server. Machines, stock, sales and the other screens still use demo data saved in this browser until their API is connected.">Demo data</span>
     <span className="top__title">{extra || item?.label || 'VendTech24'}</span>
     <div className="top__tools">
       <button type="button" className="hsearch" onClick={() => setPaletteOpen(true)}><Search size={17} /><span>Search machines, orders…</span><span className="kbd">⌘K</span></button>
@@ -290,7 +307,7 @@ function Palette() {
   const hits = useMemo<Hit[]>(() => {
     if (!user) return [];
     const s = q.trim().toLowerCase(), m = (x: string) => !s || x.toLowerCase().includes(s);
-    const pages = flatNav().filter(i => i.roles.includes(user.role) && m(`${i.label} ${i.group} ${i.section}`)).slice(0, s ? 6 : 5).map(i => ({ group: 'Pages', label: i.label, sub: [i.section, i.group].filter(Boolean).join(' › '), icon: <i.icon size={16} />, run: () => go(i.to) }));
+    const pages = flatNav().filter(i => canOpen(i, user.role) && m(`${i.label} ${i.group} ${i.section}`)).slice(0, s ? 6 : 5).map(i => ({ group: 'Pages', label: i.label, sub: [i.section, i.group].filter(Boolean).join(' › '), icon: <i.icon size={16} />, run: () => go(i.to) }));
     const actions: Hit[] = [
       ...(user.role === 'administrator' ? [{ group: 'Actions', label: 'Add machine', icon: <Plus size={16} />, run: () => go('/machines/new') }] : []),
       ...(['administrator', 'warehouse_manager'].includes(user.role) ? [{ group: 'Actions', label: 'Create refill task', icon: <Truck size={16} />, run: () => go('/refills?new=1') }, { group: 'Actions', label: 'Receive stock', icon: <PackagePlus size={16} />, run: () => go('/inventory/stock-in?new=1') }] : []),

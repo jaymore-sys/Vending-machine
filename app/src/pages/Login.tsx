@@ -1,20 +1,42 @@
-// P00 Sign in (simulated): any account saved in this browser; no real authentication.
+// P00 Sign in: real authentication (POST /admin/auth/login, data/auth.ts). The 30-day session cookie replaces "Remember me".
 import { useLayoutEffect, useRef, useState } from 'react';
-import { useNavigate, Navigate } from 'react-router';
+import { useNavigate, Navigate, useLocation } from 'react-router';
 import { Eye, EyeOff, LogIn, Cpu, IndianRupee } from 'lucide-react';
 import { useApp } from '../state/app';
 import { db } from '../data/db';
-import { Button, Checkbox, Sim } from '../components/ui';
+import { Button } from '../components/ui';
 import { Field, Input } from '../components/forms';
-import { homeFor, roleName } from '../components/layout';
+import { homeFor } from '../components/layout';
+import { ApiError } from '../data/auth';
 import { gsap, t, E, shake, splitHeadline, tiltRise, reduced, afterBoot } from '../motion';
 import { inrCompact, num } from '../lib/format';
 
 
+type Errs = { email?: string; password?: string; form?: string };
+// validation_failed names each field ("email: Invalid email"); other errors are shown above the button.
+const toErrs = (e: unknown): Errs => {
+  if (!(e instanceof ApiError)) return { form: 'Something went wrong. Try again.' };
+  if (e.code === 'validation_failed') {
+    const out: Errs = {};
+    for (const part of e.message.split(/;\s*|\n/)) { const m = /^(email|password)\s*:\s*(.+)$/i.exec(part.trim()); if (m) out[m[1].toLowerCase() as 'email' | 'password'] = m[2]; else if (part.trim()) out.form = part.trim(); }
+    return out;
+  }
+  return { form: e.code === 'internal_error' && e.request_id ? `${e.message} (reference ${e.request_id})` : e.message };
+};
+
+/** Waits for the page-load session check; a signed-in user goes straight to where they were heading. */
 export default function Login() {
-  const { user, signIn } = useApp(); const nav = useNavigate();
-  const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [show, setShow] = useState(false); const [remember, setRemember] = useState(true);
-  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [fails, setFails] = useState(0); const [lockedUntil, setLockedUntil] = useState(0);
+  const { user, authStatus } = useApp(); const loc = useLocation();
+  const from = (loc.state as { from?: string } | null)?.from;
+  if (authStatus === 'checking') return null;
+  if (user) return <Navigate to={from && from !== '/login' ? from : homeFor(user.role)} replace />;
+  return <LoginView from={from} />;
+}
+
+function LoginView({ from }: { from?: string }) {
+  const { signIn, authNotice } = useApp(); const nav = useNavigate();
+  const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [show, setShow] = useState(false);
+  const [err, setErr] = useState<Errs>({}); const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null), h = useRef<HTMLHeadingElement>(null), form = useRef<HTMLFormElement>(null);
   useLayoutEffect(() => {
     document.title = 'Sign in · VendTech24';
@@ -27,22 +49,20 @@ export default function Login() {
       gsap.fromTo(r.querySelectorAll('.login__form > *:not(h1)'), { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.6, ease: E.out, stagger: 0.05, delay: 0.2 });
     });
   }, []);
-  if (user) return <Navigate to={homeFor(user.role)} replace />;
   const today = db.orders.filter(o => Date.parse(o.created_at) >= new Date().setHours(0, 0, 0, 0) && o.payments.some(p => p.status === 'captured')).reduce((a, o) => a + o.total_paise, 0);
   const online = db.machines.filter(m => m.connectivity === 'online').length;
-  const accounts = db.users.filter(u => u.status === 'active');
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (Date.now() < lockedUntil) { setErr(`Too many attempts. Try again in ${Math.ceil((lockedUntil - Date.now()) / 1000)} s.`); shake(form.current); return; }
-    const u = db.users.find(x => x.email.toLowerCase() === email.trim().toLowerCase());
-    const bad = !u ? 'No account uses that email.' : u.status !== 'active' ? `This account is ${u.status}. Ask an Administrator.` : pw.length < 6 ? 'Password must be at least 6 characters.' : '';
-    if (bad) { const f = fails + 1; setFails(f); if (f >= 5) { setLockedUntil(Date.now() + 60000); setFails(0); } setErr(f >= 5 ? 'Too many attempts — locked for 60 s.' : bad); shake(form.current); return; }
-    setBusy(true); setErr('');
-    setTimeout(() => {
-      const done = () => { signIn(u!.role, u!.id); nav(homeFor(u!.role), { replace: true }); };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); if (busy) return;
+    const x: Errs = {}; if (!email.trim()) x.email = 'Enter your email.'; if (!pw) x.password = 'Enter your password.';
+    if (x.email || x.password) { setErr(x); shake(form.current); return; }
+    setBusy(true); setErr({});
+    try {
+      const { user, commit } = await signIn(email.trim(), pw);
+      setPw('');   // the password is only ever sent in the login request body
+      const done = () => { commit(); nav(from && from !== '/login' ? from : homeFor(user.role), { replace: true }); };
       if (reduced() || !root.current) return done();
       gsap.to(root.current, { opacity: 0, scale: 0.985, duration: t(0.4), ease: E.in, onComplete: done });
-    }, 600);
+    } catch (ex) { setErr(toErrs(ex)); setBusy(false); shake(form.current); }
   };
   return <div ref={root} className="login">
     <section className="login__art" aria-hidden>
@@ -56,13 +76,13 @@ export default function Login() {
     <main className="login__main">
       <form ref={form} className="login__form" onSubmit={submit} noValidate>
         <h1 ref={h}>Welcome back</h1>
-        <p className="muted">Sign in to manage machines, stock and sales. <Sim what="Simulated sign-in" /></p>
-        {accounts.length > 1 && <div><span className="field__label" id="acc-l">Accounts on this browser</span><div className="rolecards" role="group" aria-labelledby="acc-l" style={{ marginTop: 6 }}>{accounts.slice(0, 6).map(u => <button key={u.id} type="button" className="rolecard" aria-pressed={email === u.email} onClick={() => { setEmail(u.email); setErr(''); }}><b className="ellipsis">{u.full_name}</b><small>{roleName(u.role)}</small></button>)}</div></div>}
-        <Field label="Email" required error={err && !err.startsWith('Password') ? err : null}><Input type="email" autoComplete="username" placeholder="you@company.com" value={email} invalid={!!err && !err.startsWith('Password')} onChange={e => { setEmail(e.target.value); setErr(''); }} /></Field>
-        <Field label="Password" required error={err.startsWith('Password') ? err : null}><span className="inwrap"><Input type={show ? 'text' : 'password'} autoComplete="current-password" value={pw} invalid={err.startsWith('Password')} onChange={e => { setPw(e.target.value); setErr(''); }} style={{ paddingLeft: 14, paddingRight: 40 }} /><button type="button" className="inwrap__clear" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow(s => !s)}>{show ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></Field>
-        <label className="row" style={{ fontSize: 13, fontWeight: 500 }}><Checkbox checked={remember} onChange={setRemember} label="Remember me" />Remember me on this device</label>
+        <p className="muted">Sign in to manage machines, stock and sales.</p>
+        <Field label="Email" required error={err.email ?? null}><Input type="email" autoComplete="username" placeholder="you@company.com" value={email} invalid={!!err.email || !!err.form} onChange={e => { setEmail(e.target.value); setErr({}); }} /></Field>
+        <Field label="Password" required error={err.password ?? null}><span className="inwrap"><Input type={show ? 'text' : 'password'} autoComplete="current-password" value={pw} invalid={!!err.password || !!err.form} onChange={e => { setPw(e.target.value); setErr({}); }} style={{ paddingLeft: 14, paddingRight: 40 }} /><button type="button" className="inwrap__clear" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow(s => !s)}>{show ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></Field>
+        {err.form && <p className="field__error" role="alert">{err.form}</p>}
+        {!err.form && authNotice && <p className="field__hint" role="status">{authNotice}</p>}
         <Button type="submit" variant="primary" size="lg" block loading={busy} icon={<LogIn size={18} />}>Sign in</Button>
-        <p className="muted" style={{ fontSize: 12 }}>First sign-in: <b className="mono">admin@vendtech24.in</b> with any password of 6+ characters. Add more people in Users. Nothing is sent to a server; data stays in this browser.</p>
+        <p className="muted" style={{ fontSize: 12 }}>You stay signed in on this device for 30 days unless you sign out. Machines, stock, sales and the other screens still use demo data saved in this browser until their connection is ready.</p>
       </form>
     </main>
   </div>;

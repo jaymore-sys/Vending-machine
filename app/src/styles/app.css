@@ -594,3 +594,6 @@ html.is-rail .switcher__logo{width:28px;height:28px;border-radius:8px}
   .tx--cards td.num{text-align:left}
   .tx--cards td.tx__more{justify-self:end}
 }
+/* real sign-in, demo modules: the top-bar chip says which data is still demo (hidden where the breadcrumbs are) */
+.top__demo{flex-shrink:0;cursor:help}
+@media (width<=960px){.top__demo{display:none}}

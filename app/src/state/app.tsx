@@ -1,9 +1,8 @@
-// App-wide state: session (simulated sign-in), warehouse context, UI prefs, toasts, confirm dialogs, data hook.
+// App-wide state: session (real sign-in via data/auth.ts), warehouse context, UI prefs, toasts, confirm dialogs, data hook.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { session, me, startSimulation } from '../data/api';
+import { session, startSimulation, toSessionUser, type SessionUser } from '../data/api';
+import * as auth from '../data/auth';
 import { subscribe, dbVersion, setSaveErrorHandler } from '../data/db';
-import type { RoleCode, User } from '../data/types';
-import { db } from '../data/db';
 
 // ---------- prefs ----------
 export interface Prefs { theme: 'light' | 'dark' | 'system'; reduceMotion: boolean; rail: boolean; groups: Record<string, boolean>; cols: Record<string, string[]>; live: boolean }
@@ -15,7 +14,10 @@ export const resolvedTheme = (t: Prefs['theme']) => (t === 'system' ? (matchMedi
 export interface Toast { id: number; text: string; tone: 'good' | 'warn' | 'bad'; action?: { label: string; run: () => void }; closing?: boolean }
 
 interface Ctx {
-  user: User | null; signIn: (role: RoleCode, userId?: number) => void; signOut: () => void;
+  /** 'checking' until the page-load refresh answers (the shell and login page wait for it). */
+  user: SessionUser | null; authStatus: AuthStatus; authNotice: string | null;
+  /** Calls the API; resolves to `commit`, which puts the user in the app (lets the login page finish its exit animation first). */
+  signIn: (email: string, password: string) => Promise<{ user: SessionUser; commit: () => void }>; signOut: () => Promise<void>;
   warehouseId: number | null; setWarehouse: (id: number | null) => void;
   prefs: Prefs; setPrefs: (p: Partial<Prefs>) => void;
   toasts: Toast[]; toast: (text: string, o?: Partial<Omit<Toast, 'id' | 'text'>>) => void; dismissToast: (id: number) => void;
@@ -23,20 +25,36 @@ interface Ctx {
   paletteOpen: boolean; setPaletteOpen: (v: boolean) => void;
 }
 export interface ConfirmReq { title: string; text?: string; confirmLabel?: string; danger?: boolean; reason?: { label: string; required?: boolean; placeholder?: string } }
+export type AuthStatus = 'checking' | 'in' | 'out';
 const AppCtx = createContext<Ctx>(null as unknown as Ctx);
+// Page load: one refresh with the httpOnly cookie decides between the app and the login page (shared across StrictMode's double mount).
+let restoring: Promise<auth.AuthUser | null> | null = null;
+const restoreSession = () => (restoring ??= auth.refresh().catch(() => null));
 export const useApp = () => useContext(AppCtx);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [userId, setUserId] = useState<number | null>(() => { const v = Number(sessionStorage.getItem('vt24:user')); return v || null; });
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthStatus>('checking');
+  const [authNotice, setAuthNotice] = useState<string | null>(null);   // shown on the login page (the shell's toasts are gone by then)
   const [warehouseId, setWh] = useState<number | null>(() => { const v = Number(sessionStorage.getItem('vt24:wh')); return v || null; });
   const [prefs, setP] = useState<Prefs>(readPrefs);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [confirmReq, setConfirmReq] = useState<Ctx['confirmReq']>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  session.userId = userId; session.warehouseId = warehouseId;
-  useEffect(() => { if (userId) startSimulation(); }, [userId]);
-  const signIn = useCallback((role: RoleCode, id?: number) => { const u = id ? db.users.find(x => x.id === id) : db.users.find(x => x.role === role && x.status === 'active'); if (!u) return; u.last_login_at = new Date().toISOString(); sessionStorage.setItem('vt24:user', String(u.id)); sessionStorage.removeItem('vt24:wh'); session.userId = u.id; session.warehouseId = null; setWh(null); setUserId(u.id); }, []);
-  const signOut = useCallback(() => { sessionStorage.removeItem('vt24:user'); session.userId = null; setUserId(null); }, []);
+  session.warehouseId = warehouseId;
+  const apply = useCallback((u: auth.AuthUser | null) => {
+    const su = u ? toSessionUser(u) : null;
+    if (session.user && su && session.user.id !== su.id) { sessionStorage.removeItem('vt24:wh'); session.warehouseId = null; setWh(null); }   // another person signed in
+    session.user = su; session.userId = su?.id ?? null; setUser(su);
+    setAuthStatus(su ? 'in' : 'out'); if (su) setAuthNotice(null);
+  }, []);
+  useEffect(() => { sessionStorage.removeItem('vt24:user'); let live = true; restoreSession().then(u => { if (live) apply(u); }); return () => { live = false; }; }, [apply]);
+  useEffect(() => { if (user) startSimulation(); }, [user]);
+  const signIn = useCallback(async (email: string, password: string) => {
+    const u = await auth.login(email, password); restoring = Promise.resolve(u);
+    return { user: toSessionUser(u), commit: () => { sessionStorage.removeItem('vt24:wh'); session.warehouseId = null; setWh(null); apply(u); } };
+  }, [apply]);
+  const signOut = useCallback(async () => { try { await auth.logout(); } catch { /* the local session ends anyway */ } restoring = Promise.resolve(null); sessionStorage.removeItem('vt24:wh'); apply(null); }, [apply]);
   const setWarehouse = useCallback((id: number | null) => { if (id) sessionStorage.setItem('vt24:wh', String(id)); else sessionStorage.removeItem('vt24:wh'); session.warehouseId = id; setWh(id); }, []);
   const setPrefs = useCallback((p: Partial<Prefs>) => setP(prev => { const n = { ...prev, ...p }; localStorage.setItem(PREFS_KEY, JSON.stringify(n)); return n; }), []);
   useEffect(() => { document.documentElement.dataset.theme = resolvedTheme(prefs.theme); if (prefs.reduceMotion) document.documentElement.dataset.motion = 'reduced'; else delete document.documentElement.dataset.motion; document.documentElement.classList.toggle('is-rail', prefs.rail); }, [prefs]);
@@ -46,10 +64,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => setSaveErrorHandler(() => toast('Browser storage is full — your latest changes were not saved. Remove product images or reset data in System settings.', { tone: 'bad' })), [toast]);
   const confirm = useCallback((c: ConfirmReq) => new Promise<string | false>(resolve => setConfirmReq({ ...c, resolve })), []);
   const closeConfirm = useCallback((v: string | false) => setConfirmReq(r => { r?.resolve(v); return null; }), []);
-  // keep the current user object fresh after mutations
+  // A 401 that the refresh can't fix ends the session (shell then sends the user to the login page).
+  useEffect(() => { auth.onSessionEnded(() => { restoring = Promise.resolve(null); apply(null); setAuthNotice('Your session has ended. Sign in again.'); }); return () => auth.onSessionEnded(null); }, [apply]);
+  // Role, permissions and access can change on the server: re-read GET /admin/me when the tab comes back after a while.
+  useEffect(() => {
+    if (authStatus !== 'in') return;
+    let last = Date.now();
+    const onShow = () => { if (document.visibilityState !== 'visible' || Date.now() - last < 60_000) return; last = Date.now(); auth.getMe().then(apply).catch(() => { /* 401 handled by onSessionEnded */ }); };
+    document.addEventListener('visibilitychange', onShow); return () => document.removeEventListener('visibilitychange', onShow);
+  }, [authStatus, apply]);
+  // re-render consumers after mock-data mutations
   useSyncExternalStore(subscribe, dbVersion);
-  const user = userId ? me() : null;
-  const value = useMemo(() => ({ user, signIn, signOut, warehouseId, setWarehouse, prefs, setPrefs, toasts, toast, dismissToast, confirm, confirmReq, closeConfirm, paletteOpen, setPaletteOpen }), [user, signIn, signOut, warehouseId, setWarehouse, prefs, setPrefs, toasts, toast, dismissToast, confirm, confirmReq, closeConfirm, paletteOpen]);
+  const value = useMemo(() => ({ user, authStatus, authNotice, signIn, signOut, warehouseId, setWarehouse, prefs, setPrefs, toasts, toast, dismissToast, confirm, confirmReq, closeConfirm, paletteOpen, setPaletteOpen }), [user, authStatus, authNotice, signIn, signOut, warehouseId, setWarehouse, prefs, setPrefs, toasts, toast, dismissToast, confirm, confirmReq, closeConfirm, paletteOpen]);
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }
 

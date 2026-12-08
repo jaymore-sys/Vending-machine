@@ -1,28 +1,46 @@
 // Mock API — the single boundary between UI and data (G-31). Replace bodies with fetch() later; signatures stay.
 // Every function is async with simulated latency so loading states are real. "Simulated" effects are marked in the UI.
+// LIVE: sign-in, session and the signed-in user (role, permissions, access scope) come from the real API (data/auth.ts).
+// MOCK: every other module below still reads and writes the browser demo data until its endpoints are published.
 import { db, bump, NOW, TODAY, iso, nextSeq, MS, resetDemo as reset } from './db';
 import type * as T from './types';
 import { inr } from '../lib/format';
+import type { AuthScope, AuthUser } from './auth';
 
 const { MIN, HOUR, DAY } = MS;
-export const session: { userId: number | null; warehouseId: number | null; errorRate: number } = { userId: null, warehouseId: null, errorRate: 0 };
+/** The signed-in user from GET /admin/me (real), shaped like the mock User so mock modules keep working. */
+export type SessionUser = T.User & { role_name: string; permissions: string[]; scope: AuthScope };
+export const session: { userId: number | null; user: SessionUser | null; warehouseId: number | null; errorRate: number } = { userId: null, user: null, warehouseId: null, errorRate: 0 };
+export const toSessionUser = (u: AuthUser): SessionUser => ({
+  id: u.id, role: u.role as T.RoleCode, role_name: u.role_name, full_name: u.full_name, email: u.email, phone: u.phone ?? '', last_login_at: u.last_login_at,
+  permissions: u.permissions, scope: u.scope, warehouse_ids: u.scope.warehouse_ids, machine_ids: u.scope.machine_ids,
+  status: 'active', pin_failed_attempts: 0, pin_locked_until: null, created_at: u.last_login_at ?? '', tint: 0,
+});
 const wait = <X,>(v: X, ms = 250 + Math.random() * 350): Promise<X> => new Promise((res, rej) => setTimeout(() => (Math.random() < session.errorRate ? rej(new Error('Simulated server error')) : res(v)), ms));
 const now = () => Date.now();
 const rid = (n = 14) => Array.from({ length: n }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 export const resetDemo = () => { reset(); };
 
 // ---------- session & scoping ----------
-export const me = () => db.users.find(u => u.id === session.userId) ?? null;
-export const can = (perm: string) => { const u = me(); return !!u && db.role_permissions[u.role].includes(perm); };
+export const me = () => session.user;
+// The screens were built with the prototype's permission names; these map them onto the API's 29 codes (Part 1 §5).
+const PERM_ALIAS: Record<string, string> = {
+  'machines.create': 'machines.edit', 'machines.suspend': 'machines.change_status', 'machines.pairing': 'machines.pair', 'slots.publish': 'slots.edit',
+  'refill.view': 'refills.view', 'refill.create': 'refills.manage', 'refill.issue': 'refills.manage', 'refill.load': 'refills.perform', 'refill.complete': 'refills.perform',
+  'inventory.view': 'stock.view', 'inventory.receive': 'stock.receive', 'inventory.adjust': 'stock.adjust', 'inventory.approve': 'stock.approve',
+  'refunds.view': 'sales.view', 'refunds.initiate': 'refunds.manage', 'refunds.review': 'refunds.manage', 'reports.schedule': 'reports.view',
+  'roles.manage': 'users.manage', 'updates.manage': 'releases.manage',
+};
+export const can = (perm: string) => !!session.user?.permissions.includes(PERM_ALIAS[perm] ?? perm);
+/** Access scope from /admin/me: scope.all sees everything, otherwise only the listed warehouses and machines. */
 export function machineScope(): T.Machine[] {
   const u = me(); if (!u) return [];
   let ms = db.machines;
-  if (u.role === 'admin' || u.role === 'refiller') ms = ms.filter(m => u.machine_ids.includes(m.id));
-  else if (u.role === 'warehouse_manager') ms = ms.filter(m => u.warehouse_ids.includes(m.warehouse_id));
+  if (!u.scope.all) ms = ms.filter(m => u.machine_ids.includes(m.id) || u.warehouse_ids.includes(m.warehouse_id));
   if (session.warehouseId) ms = ms.filter(m => m.warehouse_id === session.warehouseId);
   return ms;
 }
-export const warehousesForUser = () => { const u = me(); if (!u) return []; return u.role === 'administrator' || u.role === 'admin' ? db.warehouses : db.warehouses.filter(w => u.warehouse_ids.includes(w.id)); };
+export const warehousesForUser = () => { const u = me(); if (!u) return []; return u.scope.all ? db.warehouses : db.warehouses.filter(w => u.warehouse_ids.includes(w.id) || db.machines.some(m => m.warehouse_id === w.id && u.machine_ids.includes(m.id))); };
 const scopeIds = () => new Set(machineScope().map(m => m.id));
 const whScope = () => (session.warehouseId ? [session.warehouseId] : warehousesForUser().map(w => w.id));
 
@@ -155,7 +173,7 @@ export async function createMachine(i: MachineInput) {
   db.machines.push(m);
   for (const ls of model.layout) db.slots.push({ id: db.slots.length + 1, machine_id: id, tray_no: ls.tray_no, slot_no: ls.slot_no, slot_code: String(ls.tray_no * 10 + ((ls.slot_no - 1) % 8) + 1), slot_type: ls.slot_type, product_id: null, capacity: i.capacities?.[ls.slot_no] ?? ls.default_capacity, quantity_on_hand: 0, selling_price_paise: 0, is_visible: i.usable?.[ls.slot_no] ?? ls.is_usable, is_enabled: i.usable?.[ls.slot_no] ?? ls.is_usable, status: 'ok', consecutive_failures: 0, stock_verified: true, version: 1, batches: [] });
   for (const g of db.groups) if (i.group_ids.includes(g.id)) g.machine_ids.push(id);
-  const u = me(); if (u && u.role !== 'administrator') u.machine_ids.push(id);
+  const u = me(); if (u && !u.scope.all) u.machine_ids.push(id);
   const pin = newPin(id);
   audit('machine.created', 'machine', m.machine_code, null, { name: m.name, model: model.name });
   bump(); return wait({ machine: m, pin });

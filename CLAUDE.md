@@ -14,7 +14,8 @@ VendTech24 is a vending-machine management SaaS. This repository currently holds
 
 ## Current scope
 In scope: dashboard UI/UX, frontend (React + Vite + TypeScript), page features, business workflows against **mock data**, components, design consistency, animations and micro-interactions.
-Out of scope: database, backend, API integration, payment gateway, hardware integration, final branding (logo, brand colours).
+Out of scope: database, backend, payment gateway, hardware integration, final branding (logo, brand colours).
+API integration (approved 8 Dec 2026, one module at a time per the backend team's API parts): sign-in / session is live via `src/data/auth.ts` (Dashboard API Part 1); every other module stays on mock data until its endpoints are published.
 
 ## Rules
 1. **Plan first.** Don't write application code until the plan in `docs/plan/` is approved. *(Status: approved 2 Dec 2026; prototype built.)*
