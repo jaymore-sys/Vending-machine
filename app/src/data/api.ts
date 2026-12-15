@@ -207,7 +207,7 @@ export async function simulatePairing(_mid: number, _code: string): Promise<{ ok
 }
 export async function revokeDevice(mid: number) { await send('POST', `/machines/${mid}/device/revoke`); await reload('machines'); await machineExtras(mid, true); return null; }
 const CMD_LABEL: Record<T.CommandType, string> = { sync_config: 'Sync config', maintenance_on: 'Maintenance mode', set_temperature: 'Set temperature', restart_app: 'Restart app', upload_logs: 'Upload logs', motor_home: 'Motor home', test_dispense: 'Test dispense' };
-export const commandLabel = (t: T.CommandType) => CMD_LABEL[t];
+export const commandLabel = (t: T.CommandType) => CMD_LABEL[t] ?? String(t).replace(/_/g, ' ');
 /** Simulated command lifecycle (D7): pending → delivered → done/failed. */
 /** Part 5: queued on the server; the machine collects it once it connects (until then it stays "pending"). */
 export async function issueCommand(mid: number, type: T.CommandType, payload: Record<string, unknown> = {}) {

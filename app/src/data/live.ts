@@ -24,6 +24,9 @@ async function list(path: string): Promise<J[]> {
 }
 const each = <X,>(xs: X[], f: (x: X) => Promise<J>) => Promise.all(xs.map(f));
 const str = (v: string | null | undefined) => v ?? '';
+/** Free-form JSON from the API (a command's result or payload) as display text, e.g. {version: 1} → "version: 1". */
+const flat = (x: unknown) => (typeof x === 'object' && x !== null ? JSON.stringify(x) : x);
+const text = (v: unknown): string | null => (v == null ? null : typeof v === 'object' ? Object.entries(v as Record<string, unknown>).map(([k, x]) => `${k}: ${flat(x)}`).join(', ') : String(v));
 
 // ---------- mappers (API row → store type) ----------
 const user = (u: J): T.User => ({ id: u.id, role: u.role, full_name: u.full_name, email: str(u.email), phone: str(u.phone), refiller_code: u.refiller_code ?? undefined, pin_failed_attempts: 0, pin_locked_until: null, status: u.status, last_login_at: u.last_login_at, created_at: u.created_at, tint: u.id % 5, has_machine_pin: !!u.has_machine_pin, warehouse_ids: u.warehouse_ids ?? [], machine_ids: u.machine_ids ?? [] });
@@ -61,7 +64,7 @@ export function machineExtras(mid: number, fresh = false): Promise<void> {
       const pin = pairing.pending_pin, cached = pinCache.get(mid);
       db.pairing_codes = [...without(db.pairing_codes, mid), ...(pin ? [{ id: mid, machine_id: mid, code: cached && cached.expires_at === pin.expires_at ? cached.code : '', created_by: 0, created_at: pin.created_at, expires_at: pin.expires_at, used_at: null, failed_attempts: 0, status: 'active' as const }] : [])];
       db.config_versions = [...without(db.config_versions, mid), ...versions.map((v: J) => ({ id: v.id ?? v.version, machine_id: mid, version_no: v.version ?? v.version_no, changed_by: v.changed_by ?? 0, changed_by_name: v.changed_by_name, change_note: str(v.change_note), created_at: v.created_at, acknowledged_at: v.acknowledged_at, slot_count: v.slot_count ?? 0 }))];
-      db.commands = [...without(db.commands, mid), ...commands.map((c: J) => ({ id: String(c.id), machine_id: mid, command_type: c.command_type, payload: c.payload ?? {}, status: c.status, issued_by: c.issued_by ?? 0, issued_at: c.issued_at ?? c.created_at, delivered_at: c.delivered_at ?? null, completed_at: c.completed_at ?? null, result: c.result ?? null }))];
+      db.commands = [...without(db.commands, mid), ...commands.map((c: J) => ({ id: String(c.id), machine_id: mid, command_type: c.command_type, payload: Object.fromEntries(Object.entries(c.payload ?? {}).map(([k, x]) => [k, flat(x)])), status: c.status, issued_by: c.issued_by ?? 0, issued_at: c.issued_at ?? c.created_at, delivered_at: c.delivered_at ?? null, completed_at: c.completed_at ?? null, result: text(c.result) }))];
       db.status_history = [...without(db.status_history, mid), ...history.map((h: J, k: number) => ({ id: h.id ?? mid * 1e5 + k, machine_id: mid, status: h.status, reason: str(h.reason), started_at: h.started_at, ended_at: h.ended_at }))];
     }, (e: unknown) => { extras.delete(mid); throw e; });
     extras.set(mid, p);

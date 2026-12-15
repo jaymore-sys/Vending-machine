@@ -1,6 +1,7 @@
 import { StrictMode, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, RouterProvider, Navigate } from 'react-router';
+import { createBrowserRouter, RouterProvider, Navigate, useRouteError } from 'react-router';
+import { ErrorState } from './components/ui';
 import '@fontsource-variable/plus-jakarta-sans';
 import './styles/tokens.css';
 import './styles/app.css';
@@ -33,13 +34,15 @@ const pages = {
   Styleguide: P(sg, 'Styleguide'), NotFound: P(sg, 'NotFound'),
 };
 function Home() { const { user } = useApp(); return <Navigate to={user ? homeFor(user.role) : '/login'} replace />; }
-const r = (path: string, C: React.ComponentType) => ({ path, Component: C });
+// A page that fails to render shows this inside the shell (menu stays) instead of blanking the whole app.
+function PageError() { const e = useRouteError(); console.error(e); return <div className="card"><ErrorState message="Something went wrong showing this page. Reload it; if it happens again, tell support which page and what you clicked." onRetry={() => location.reload()} /></div>; }
+const r = (path: string, C: React.ComponentType) => ({ path, Component: C, ErrorBoundary: PageError });
 // Clean URLs (/login, /machines/VM-0001/overview). Old hash links (/#/login) are rewritten once on load.
 if (location.hash.startsWith('#/')) history.replaceState(null, '', location.hash.slice(1));
 const router = createBrowserRouter([
   { path: '/login', Component: Login },
   { path: '/', Component: Shell, children: [
-    { index: true, Component: Home },
+    { index: true, Component: Home, ErrorBoundary: PageError },
     r('dashboard', pages.Dashboard), r('my-day', pages.MyDay), r('alerts', pages.Alerts),
     r('machines', pages.Machines), r('machines/new', pages.MachineNew), r('machines/activity', pages.Activities), r('machines/groups', pages.Groups), r('machines/locations', pages.Locations), r('machines/models', pages.Models),
     r('machines/:code', pages.MachineDetail), r('machines/:code/:tab', pages.MachineDetail),
