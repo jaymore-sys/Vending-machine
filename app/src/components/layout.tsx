@@ -134,6 +134,16 @@ function ShellView() {
     first.current = false;
     setCrumb('');
   }, [pageKey]);
+  // Same page, another section (machine tabs, report tabs): go() faded the view out, so bring it back and finish the
+  // route bar. A new page is handled by the S5 page-in above.
+  const shownKey = useRef(pageKey), mounted = useRef(false);
+  useLayoutEffect(() => {
+    if (!mounted.current) { mounted.current = true; return; }
+    if (shownKey.current !== pageKey) { shownKey.current = pageKey; return; }
+    const v = view.current; if (!v) return;
+    gsap.to(v, { opacity: 1, x: 0, scale: 1, duration: t(0.35), ease: E.out, clearProps: 'transform,opacity' });
+    gsap.to(bar.current, { scaleX: 1, duration: 0.25, ease: E.out, onComplete: () => { gsap.to(bar.current, { opacity: 0, duration: 0.3, delay: 0.1 }); } });
+  }, [loc.key]);
   useEffect(() => { if (shell.current) playIntro(shell.current); }, []);
   useEffect(() => { const onScroll = () => document.querySelector('.top')?.classList.toggle('is-scrolled', scrollY > 4); addEventListener('scroll', onScroll, { passive: true }); return () => removeEventListener('scroll', onScroll); }, []);
   useShortcuts(go);
