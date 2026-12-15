@@ -59,7 +59,7 @@ export function Machines() {
     { label: 'Assign users', icon: <Users size={16} />, disabled: !can('users.manage'), run: () => go(`/machines/${m.machine_code}/information`) },
     { label: 'Change groups', icon: <Boxes size={16} />, disabled: !canEdit, run: () => setGroupsFor([m]) },
     { sep: true },
-    m.status === 'active' ? { label: 'Suspend…', icon: <PowerOff size={16} />, danger: true, disabled: !canSuspend, run: () => suspend([m.id]) } : { label: 'Activate', icon: <Power size={16} />, disabled: !canSuspend || m.status === 'new' || m.status === 'retired', run: () => activate([m.id]) },
+    m.status === 'active' ? { label: 'Suspend…', icon: <PowerOff size={16} />, danger: true, disabled: !canSuspend, run: () => suspend([m.id]) } : { label: m.status === 'new' ? 'Activate (mark as verified)' : 'Activate', icon: <Power size={16} />, disabled: !canSuspend || m.status === 'retired' || (m.status === 'new' && !m.paired), run: () => activate([m.id]) },
     { label: 'Send command…', icon: <Send size={16} />, disabled: !canCmd, run: () => go(`/machines/${m.machine_code}/service`) },
   ];
   const isAdm = user?.role === 'administrator';
@@ -93,7 +93,7 @@ export function Machines() {
       : <Card flush><DataTable id="machines" rows={data ? rows : undefined} loading={loading} error={error} onRetry={reload} cols={cols} rowKey={m => m.id} defaultSort={['machine', 'asc']} onRowClick={m => go(`/machines/${m.machine_code}/overview`)} rowMenu={menu}
         empty={<Empty title="No machines match these filters" action={<Button size="sm" onClick={() => { setF({ warehouse: 0, group: 0, location: 0, model: 0, stock: '', alerts: false }); setQ(''); setConn(''); setTab('all'); }}>Clear filters</Button>} />}
         bulk={(sel, clear) => <>
-          {canSuspend && <button type="button" className="btn btn--sm" onClick={() => activate(sel.filter(m => m.status !== 'new' && m.status !== 'retired').map(m => m.id)).then(clear)}><Power size={15} />Activate</button>}
+          {canSuspend && <button type="button" className="btn btn--sm" onClick={() => activate(sel.filter(m => m.status !== 'retired' && (m.status !== 'new' || m.paired)).map(m => m.id)).then(clear)}><Power size={15} />Activate</button>}
           {canSuspend && <button type="button" className="btn btn--sm" onClick={async () => { if (await suspend(sel.map(m => m.id))) clear(); }}><PowerOff size={15} />Suspend</button>}
           {canEdit && <button type="button" className="btn btn--sm" onClick={() => setGroupsFor(sel)}><Boxes size={15} />Assign group</button>}
           {canCmd && <button type="button" className="btn btn--sm" onClick={() => sync(sel).then(clear)}><RefreshCw size={15} />Send sync</button>}
@@ -135,7 +135,7 @@ function CreateMultiple({ open, onClose }: { open: boolean; onClose: () => void 
         <Field label="Location" required><Combobox value={v.location} onChange={x => setV({ ...v, location: x })} options={all.locations().map(l => ({ value: l.id, label: l.name, sub: l.city }))} /></Field>
         <Field label="Groups"><MultiSelect value={v.groups} onChange={x => setV({ ...v, groups: x })} options={all.groups().map(g => ({ value: g.id, label: g.name }))} placeholder="No group" /></Field>
       </div>
-      <p className="muted" style={{ fontSize: 12 }}>New machines start as <b>New (not activated)</b> until their screen is paired.</p>
+      <p className="muted" style={{ fontSize: 12 }}>New machines start as <b>New (not activated)</b>. After the tablet is paired and the slots are loaded, use <b>Activate (mark as verified)</b> so the machine can sell.</p>
     </div>
   </Modal>;
 }

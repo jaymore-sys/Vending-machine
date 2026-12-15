@@ -27,7 +27,7 @@ export interface Machine {
   status: MachineStatus; connectivity: 'online' | 'offline'; last_seen_at: ISO | null; installed_at: string | null;
   working_start_time: string; working_end_time: string; refill_window_start: string; refill_window_end: string;
   app_version: string; config_version: number; current_temperature_c: number | null; temperature_read_at: ISO | null;
-  target_temperature_c: number | null; target_temperature_set_by?: ID | null; kiosk_mode_state: 'locked' | 'unlocked'; service_mode_active: boolean; created_at: ISO;
+  target_temperature_c: number | null; target_temperature_set_by?: ID | null; paired?: boolean; kiosk_mode_state: 'locked' | 'unlocked'; service_mode_active: boolean; created_at: ISO;
 }
 export interface SlotBatch { batch_id: ID; quantity: number }
 export interface Slot {
