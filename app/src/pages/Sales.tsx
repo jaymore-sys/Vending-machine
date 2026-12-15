@@ -54,7 +54,7 @@ export function OrdersView({ machineId }: { machineId?: number }) {
     {q && <p className="muted" style={{ fontSize: 12, margin: '-6px 0 10px' }}>Searching all dates for “{q}”.</p>}
     <Card flush><DataTable id={machineId ? 'machine-orders' : 'orders'} rows={data ? rows : undefined} loading={loading} error={error} onRetry={reload} cols={cols} rowKey={o => o.id} onRowClick={setOpen} pageSize={25}
       expand={o => <OrderExpand o={o} onReceipt={() => setReceipt(o)} onRefund={() => setRefund(o)} />}
-      empty={<Empty icon={<ShoppingCart size={22} />} title="No orders match" text="Change the date range or filters." />} /></Card>
+      empty={data?.length ? <Empty icon={<ShoppingCart size={22} />} title="No orders match" text="Change the date range or filters." /> : <Empty icon={<ShoppingCart size={22} />} title="No orders yet" text="Orders are created by the machines when they sell. None of your machines has connected and sold yet: pair the tablet, activate the machine and make a sale on it." />} /></Card>
     <OrderDrawer o={open} onClose={() => setOpen(null)} onReceipt={() => setReceipt(open)} onRefund={() => setRefund(open)} />
     <ReceiptModal o={receipt} onClose={() => setReceipt(null)} />
     <RefundModal o={refund} onClose={() => setRefund(null)} />
@@ -187,7 +187,7 @@ export function Payments() {
       { key: 'qr', label: 'QR expires', render: p => time(p.qr_expires_at), hidden: true },
       { key: 'conf', label: 'Confirmed', render: p => dateTime(p.confirmed_at), hidden: true },
       { key: 'rec', label: 'Reconciliation', render: p => <Status s={p.reconciliation_status} />, sort: p => p.reconciliation_status },
-    ]} empty={<Empty icon={<CreditCard size={22} />} title="No payments match" />} /></Card>
+    ]} empty={orders?.some(o => o.payments.length) ? <Empty icon={<CreditCard size={22} />} title="No payments match" /> : <Empty icon={<CreditCard size={22} />} title="No payments yet" text="Payments arrive with the first sale on a machine." />} /></Card>
     <Drawer open={!!open} onClose={() => setOpen(null)} title={open ? `Payment #${open.attempt_no} · ${open.order.order_no}` : ''} sub={open && <Status s={open.status} />} foot={open?.reconciliation_status === 'mismatch' && can('settings.manage') ? <Button variant="primary" onClick={async () => { const n = await confirm({ title: 'Mark as reviewed?', confirmLabel: 'Mark reviewed', reason: { label: 'Note', required: true } }); if (n) { await run(() => markPaymentReviewed(open.order.id, n), 'Payment marked as reviewed'); setOpen(null); } }}>Mark reviewed</Button> : undefined}>
       {open && <div className="stack">
         <KV rows={[['Amount', inr(open.amount_paise)], ['Method', 'UPI'], ['QR ID', <span className="mono">{open.razorpay_qr_id}</span>], ['Gateway order', <span className="mono">{open.razorpay_order_id}</span>], ['Payment ID', <span className="mono">{open.razorpay_payment_id ?? '—'}</span>], ['UPI ref', open.upi_ref ?? '—'], ['QR expires', dateTime(open.qr_expires_at)], ['Confirmed', dateTime(open.confirmed_at)], ['Failure', open.failure_reason ?? '—'], ['Reconciliation', <Status s={open.reconciliation_status} />]]} />
