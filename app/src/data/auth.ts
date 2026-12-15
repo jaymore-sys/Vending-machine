@@ -26,6 +26,7 @@ let onEnded: (() => void) | null = null;
 /** Called when a request gets 401 and the refresh also fails: the session is over. */
 export const onSessionEnded = (fn: (() => void) | null) => { onEnded = fn; };
 export const hasToken = () => accessToken !== null;
+export const authToken = () => accessToken;   // for multipart uploads, which can't go through api()
 
 async function send(path: string, init: RequestInit): Promise<Response> {
   try { return await fetch(API_BASE + path, init); }

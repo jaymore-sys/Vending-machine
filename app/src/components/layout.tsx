@@ -80,6 +80,9 @@ const NAV_PERM: [string, string][] = [
   ['/sales', 'sales.view'], ['/reports', 'reports.view'], ['/admin/users', 'users.view'], ['/admin/roles', 'users.view'],
   ['/admin/app-updates', 'releases.manage'], ['/admin/settings', 'settings.manage'], ['/admin/audit-log', 'audit.view'],
 ];
+// Screens whose API (Parts 8–9) isn't published yet: still demo data, marked in the top bar.
+const DEMO_PATHS = ['/alerts', '/admin/app-updates', '/admin/settings', '/admin/audit-log', '/reports/generated', '/reports/scheduled'];
+const isDemoPath = (p: string) => DEMO_PATHS.some(d => p === d || p.startsWith(d + '/'));
 export const navPerm = (to: string) => NAV_PERM.find(([p]) => to === p || to.startsWith(p + '/'))?.[1];
 export const canOpen = (i: NavItem, role: RoleCode) => i.roles.includes(role) && (!navPerm(i.to) || can(navPerm(i.to)!));
 export const homeFor = (role: RoleCode) => (role === 'refiller' ? '/my-day' : '/dashboard');
@@ -261,7 +264,7 @@ function TopBar() {
     <nav className="crumbs" aria-label="Breadcrumb">
       {item ? <><span>{item.section}</span>{item.group && <><ChevronRight size={14} /><span>{item.group}</span></>}<ChevronRight size={14} />{extra ? <><A_ to={item.to}>{item.label}</A_><ChevronRight size={14} /><b aria-current="page">{extra}</b></> : <b aria-current="page">{item.label}</b>}</> : <b>{loc.pathname === '/profile' ? 'My profile' : 'VendTech24'}</b>}
     </nav>
-    <span className="sim top__demo" title="Sign-in and your account come from the server. Machines, stock, sales and the other screens still use demo data saved in this browser until their API is connected.">Demo data</span>
+    {isDemoPath(loc.pathname) && <span className="sim top__demo" title="This screen still uses demo data saved in this browser; its part of the API (alerts, app updates, settings, audit log, report history) has not been published yet.">Demo data</span>}
     <span className="top__title">{extra || item?.label || 'VendTech24'}</span>
     <div className="top__tools">
       <button type="button" className="hsearch" onClick={() => setPaletteOpen(true)}><Search size={17} /><span>Search machines, orders…</span><span className="kbd">⌘K</span></button>

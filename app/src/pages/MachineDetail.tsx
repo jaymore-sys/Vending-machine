@@ -3,10 +3,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router';
 import { Pencil, Power, PowerOff, RefreshCw, Truck, MoreHorizontal, Thermometer, KeyRound, Smartphone, Ban, Wrench, RotateCcw, FileUp, Home, Play, Send, Ticket, Download, Clock, History, Receipt, IndianRupee, Gauge, Package } from 'lucide-react';
 import { useApp, useData, useAction } from '../state/app';
-import { getMachine, simulateSale, setMachineStatus, issueCommand, commandLabel, issueServiceCode, revokeServiceCode, generatePin, revokeDevice, simulatePairing, updateMachine, codeTaken, serialTaken, all, can, L, listAudit } from '../data/api';
+import { getMachine, setMachineStatus, issueCommand, commandLabel, issueServiceCode, revokeServiceCode, generatePin, revokeDevice, updateMachine, codeTaken, serialTaken, all, can, L, listAudit } from '../data/api';
 import type { CommandType, RefillTask } from '../data/types';
 import { PageHeader, Tabs, TabPanel, Card, Kpi, useGo, useQueryState, Link } from '../components/layout';
-import { Button, Status, Pill, LiveDot, KV, Empty, ErrorState, SkelCard, SkelKpis, Avatar, CopyField, Countdown, Sim, Meter, fillTone, Switch, label, IconButton, Stepper, Segmented } from '../components/ui';
+import { Button, Status, Pill, LiveDot, KV, Empty, ErrorState, SkelCard, SkelKpis, Avatar, CopyField, Countdown, Sim, Meter, fillTone, Switch, label, IconButton } from '../components/ui';
 import { Field, Input, Combobox, MultiSelect, Select, DateRangePicker, presetRange, type RangeState } from '../components/forms';
 import { Modal, MenuButton } from '../components/overlays';
 import { DataTable } from '../components/table';
@@ -38,7 +38,7 @@ export function MachineDetail() {
         {can('refill.create') && <Button icon={<Truck size={16} />} onClick={() => go(`/refills?new=1&machine=${m.machine_code}`)}>Create refill</Button>}
         <MenuButton items={[
           { label: 'Edit machine', icon: <Pencil size={16} />, disabled: !can('machines.edit'), run: () => setEdit(true) },
-          { label: 'Send sync command', icon: <RefreshCw size={16} />, disabled: !can('machines.command'), run: () => run(() => issueCommand(m.id, 'sync_config', { version: m.config_version }), 'Sync command sent (simulated)') },
+          { label: 'Send sync command', icon: <RefreshCw size={16} />, disabled: !can('machines.command'), run: () => run(() => issueCommand(m.id, 'sync_config', { version: m.config_version }), 'Config published · the machine downloads it when it connects') },
           { sep: true },
           m.status === 'active' ? { label: 'Suspend…', icon: <PowerOff size={16} />, danger: true, disabled: !can('machines.suspend'), run: suspend } : { label: 'Activate', icon: <Power size={16} />, disabled: !can('machines.suspend') || m.status === 'new' || m.status === 'retired', run: () => run(() => setMachineStatus([m.id], 'active', 'Activated from machine page'), `${m.machine_code} activated`) },
         ]}><IconButton variant="ring" label="Machine actions"><MoreHorizontal size={18} /></IconButton></MenuButton>
@@ -145,16 +145,15 @@ function Service({ d }: { d: MD }) {
   const run = useAction(); const { confirm } = useApp(); const m = d.m; const allowed = can('machines.command');
   const [temp, setTemp] = useState<null | number>(null); const [testSlot, setTestSlot] = useState<number | null>(null); const [ask, setAsk] = useState<CommandType | null>(null);
   const [purpose, setPurpose] = useState<'service' | 'kiosk_exit'>('service'); const [who, setWho] = useState<number | null>(null);
-  const send = async (type: CommandType, payload: Record<string, unknown> = {}) => { await run(() => issueCommand(m.id, type, payload), `${commandLabel(type)} sent (simulated)${m.connectivity === 'offline' ? ' — machine is offline, it will expire' : ''}`); setAsk(null); };
+  const send = async (type: CommandType, payload: Record<string, unknown> = {}) => { await run(() => issueCommand(m.id, type, payload), `${commandLabel(type)} queued · the machine collects it when it connects`); setAsk(null); };
   const click = async (type: CommandType) => { if (type === 'set_temperature') { setTemp(m.target_temperature_c ?? 6); setAsk(type); return; } if (type === 'test_dispense') { setAsk(type); return; } if (['maintenance_on', 'restart_app', 'motor_home'].includes(type) && !await confirm({ title: `${commandLabel(type)} on ${m.machine_code}?`, text: type === 'maintenance_on' ? 'Customers can’t buy until maintenance is turned off.' : 'The kiosk is unavailable for about a minute.', confirmLabel: 'Send' })) return; send(type); };
   return <div className="stack">
-    <Card title="Commands" sub={<>Commands go pending → delivered → done / failed. <Sim /></>}>
+    <Card title="Commands" sub="Saved on the server as pending; the machine collects them when it connects (pending → delivered → done / failed)">
       <div className="grid g-4">{CMDS.map(c => <button key={c.type} type="button" className="card card--tint" style={{ textAlign: 'left', padding: 16, display: 'grid', gap: 6 }} disabled={!allowed || (c.type === 'set_temperature' && d.model.kind === 'snack')} onClick={() => click(c.type)}><c.icon size={20} /><b>{commandLabel(c.type)}</b><small className="muted">{c.text}</small></button>)}
         {m.status === 'maintenance' && <button type="button" className="card card--tint" style={{ textAlign: 'left', padding: 16, display: 'grid', gap: 6 }} disabled={!can('machines.suspend')} onClick={() => run(() => setMachineStatus([m.id], 'active', 'Maintenance off'), 'Maintenance turned off')}><Power size={20} /><b>Maintenance off</b><small className="muted">Resume selling</small></button>}
       </div>
       {!allowed && <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>You don't have permission to run machine operations.</p>}
     </Card>
-    <SimulateSale d={d} />
     <Card title="Command history"><DataTable id="machine-commands" rows={d.commands} rowKey={c => c.id} cols={[
       { key: 'type', label: 'Command', render: c => <b>{commandLabel(c.command_type)}</b>, optional: false },
       { key: 'payload', label: 'Details', render: c => Object.keys(c.payload).length ? <span className="mono" style={{ fontSize: 12 }}>{Object.entries(c.payload).map(([k, v]) => `${k}: ${k === 'slot_id' ? L.slot(v as number).slot_code : v}`).join(', ')}</span> : '—' },
@@ -184,18 +183,16 @@ function Service({ d }: { d: MD }) {
 }
 
 function Device({ d }: { d: MD }) {
-  const run = useAction(); const { confirm, toast } = useApp(); const m = d.m; const p = d.pin; const allowed = can('machines.pairing');
-  const [typed, setTyped] = useState(''); const pinLive = p && p.status === 'active' && Date.parse(p.expires_at) > Date.now();
-  useEffect(() => { if (pinLive) setTyped(p!.code); }, [p?.id]);
+  const run = useAction(); const { confirm } = useApp(); const m = d.m; const p = d.pin; const allowed = can('machines.pairing');
+  const pinLive = p && p.status === 'active' && Date.parse(p.expires_at) > Date.now();
   return <div className="stack"><div className="grid g-2">
-    <Card title={<span className="row"><KeyRound size={18} />Pairing PIN</span>} sub="Typed once on the screen app to link a tablet to this machine (WF §2)" tools={<Button size="sm" variant="primary" disabled={!allowed} onClick={async () => { if (!pinLive || await confirm({ title: 'Generate a new PIN?', text: 'The current PIN stops working.', confirmLabel: 'Generate' })) run(() => generatePin(m.id), x => `New PIN ${x.code} generated`); }}>Generate new PIN</Button>}>
+    <Card title={<span className="row"><KeyRound size={18} />Pairing PIN</span>} sub="Typed once on the screen app to link a tablet to this machine (WF §2)" tools={<Button size="sm" variant="primary" disabled={!allowed} onClick={async () => { if (!pinLive || await confirm({ title: 'Generate a new PIN?', text: 'The current PIN stops working.', confirmLabel: 'Generate' })) run(() => generatePin(m.id), () => 'New PIN generated'); }}>Generate new PIN</Button>}>
       {p ? <div className="stack">
-        {pinLive ? <div className="pinbox">{p.code.split('').map((c, i) => <span key={i}>{c}</span>)}</div> : <div className="pinbox" style={{ opacity: 0.4 }}>{'––––––'.split('').map((c, i) => <span key={i}>{c}</span>)}</div>}
-        <KV rows={[['Status', <Status s={pinLive ? 'active' : p.status === 'active' ? 'expired' : p.status} />], ['Code', pinLive ? <CopyField value={p.code} label="PIN" /> : 'Not shown'], ['Expires', pinLive ? <Countdown to={p.expires_at} total={Date.parse(p.expires_at) - Date.parse(p.created_at)} /> : dateTime(p.expires_at)], ['Wrong attempts', `${p.failed_attempts} / 5`], ['Created by', `${L.user(p.created_by)?.full_name} · ${ago(p.created_at)}`]]} />
-        {pinLive && <div className="stack-sm"><span className="field__label">Simulate the screen entering a PIN <Sim /></span><span className="row"><Input className="mono" style={{ maxWidth: 140 }} value={typed} onChange={e => setTyped(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label="PIN typed on device" /><Button size="sm" icon={<Smartphone size={15} />} onClick={async () => { const r = await simulatePairing(m.id, typed); toast(r.message, { tone: r.ok ? 'good' : 'bad' }); }}>Simulate pairing</Button></span></div>}
+        {pinLive && p.code ? <div className="pinbox">{p.code.split('').map((c, i) => <span key={i}>{c}</span>)}</div> : <div className="pinbox" style={{ opacity: 0.4 }}>{'––––––––'.split('').map((c, i) => <span key={i}>{c}</span>)}</div>}
+        <KV rows={[['Status', <Status s={pinLive ? 'active' : p.status === 'active' ? 'expired' : p.status} />], ['Code', pinLive && p.code ? <CopyField value={p.code} label="PIN" /> : pinLive ? 'Shown only when it was made. Lost it? Generate a new one.' : 'Not shown'], ['Expires', pinLive ? <Countdown to={p.expires_at} total={Date.parse(p.expires_at) - Date.parse(p.created_at)} /> : dateTime(p.expires_at)], ['Made', ago(p.created_at)]]} />
       </div> : <Empty title="No PIN yet" text="Generate one to pair a screen." />}
     </Card>
-    <Card title={<span className="row"><Smartphone size={18} />Paired device</span>} tools={d.device && <Button size="sm" variant="danger" icon={<Ban size={15} />} disabled={!allowed} onClick={async () => { if (await confirm({ title: `Revoke ${d.device!.device_uid}?`, text: 'The tablet stops working and a new PIN is generated for the replacement.', danger: true, confirmLabel: 'Revoke' })) run(() => revokeDevice(m.id), 'Device revoked · new PIN generated'); }}>Revoke</Button>}>
+    <Card title={<span className="row"><Smartphone size={18} />Paired device</span>} tools={d.device && <Button size="sm" variant="danger" icon={<Ban size={15} />} disabled={!allowed} onClick={async () => { if (await confirm({ title: `Revoke ${d.device!.device_uid}?`, text: 'The machine will stop selling until a new tablet is paired.', danger: true, confirmLabel: 'Revoke' })) run(() => revokeDevice(m.id), 'Tablet revoked'); }}>Revoke</Button>}>
       {d.device ? <KV rows={[['Device ID', <span className="mono">{d.device.device_uid}</span>], ['Model', d.device.device_model], ['OS', d.device.os_version], ['App version', <span className="mono">{m.app_version}</span>], ['Paired', dateTime(d.device.paired_at)], ['Last seen', ago(d.device.last_seen_at ?? m.last_seen_at)]]} /> : <Empty title="No device paired" text="Machine stays New / offline until a screen pairs." />}
       {d.devices.filter(x => x.status === 'revoked').length > 0 && <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>{d.devices.filter(x => x.status === 'revoked').length} earlier device(s) revoked.</p>}
     </Card>
@@ -262,15 +259,4 @@ function EditMachine({ d, open, onClose }: { d: MD; open: boolean; onClose: () =
 }
 
 /** Simulated kiosk sale: lets a tester create orders without a real machine (labelled; see REQUIREMENT_GAPS E-19). */
-function SimulateSale({ d }: { d: MD }) {
-  const run = useAction(); const [slot, setSlot] = useState<number | null>(null); const [qty, setQty] = useState(1); const [res, setRes] = useState<'success' | 'failed' | 'unknown'>('success');
-  const s = d.slots.find(x => x.id === slot); const ready = d.m.status === 'active';
-  return <Card title={<span className="row"><Receipt size={18} />Simulate a sale</span>} sub={<>Creates a paid UPI order from one slot so you can test stock, refunds, alerts and reports. <Sim /></>}>
-    {!ready ? <p className="muted">The machine must be <b>Active</b> to sell — pair its screen in Device & pairing first.</p> : <div className="row row--wrap" style={{ alignItems: 'flex-end' }}>
-      <div style={{ width: 280 }}><Field label="Slot"><Combobox value={slot} onChange={x => { setSlot(x); setQty(1); }} options={d.slots.filter(x => x.product_id && x.quantity_on_hand > 0).map(x => ({ value: x.id, label: `${x.slot_code} · ${x.product?.name}`, sub: `${x.quantity_on_hand} in stock · ${inr(x.selling_price_paise)}` }))} placeholder="Slots with stock" emptyText="No slot has stock — load products in Live inventory" /></Field></div>
-      <Field label="Quantity"><Stepper value={qty} onChange={setQty} min={1} max={Math.max(1, Math.min(5, s?.quantity_on_hand ?? 1))} label="Quantity" /></Field>
-      <Field label="Dispense result"><Segmented label="Dispense result" value={res} onChange={setRes} options={[{ value: 'success', label: 'Success' }, { value: 'failed', label: 'Stuck' }, { value: 'unknown', label: 'Unknown' }]} /></Field>
-      <Button variant="primary" disabled={!slot} onClick={() => run(() => simulateSale(d.m.id, slot!, qty, res), o => `Order ${o.order_no} · ${inr(o.total_paise)}${res === 'failed' ? ' · auto refund started' : res === 'unknown' ? ' · sent to review queue' : ''}`)}>Simulate sale</Button>
-    </div>}
-  </Card>;
-}
+

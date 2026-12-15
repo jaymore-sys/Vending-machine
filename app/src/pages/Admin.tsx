@@ -1,9 +1,9 @@
 // P25 Warehouses, P26 Users, P27 Roles & permissions, P28 App updates, P29 System settings, P30 Audit log, P31 My profile.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
-import { Plus, Pencil, Users as UsersIcon, Building2, KeyRound, Unlock, LogOut, Upload, Rocket, Pause, Play, Ban, ChevronDown, Download, Mail, Phone, Sun, Moon, Monitor, Save, LayoutGrid, List, Check } from 'lucide-react';
+import { Plus, Pencil, Users as UsersIcon, Building2, KeyRound, LogOut, Upload, Rocket, Pause, Play, Ban, ChevronDown, Download, Mail, Phone, Sun, Moon, Monitor, Save, LayoutGrid, List, Check } from 'lucide-react';
 import { useApp, useData, useAction, resolvedTheme } from '../state/app';
-import { listWarehouses, saveWarehouse, warehouseCodeTaken, assignManagers, listUsers, emailTaken, saveUser, resetRefillerPin, revokeSession, sessionsOf, setRolePermissions, rolePerms, permissions, listReleases, createRelease, setReleaseStatus, rolloutTargets, startRollout, setRolloutStatus, saveSettings, listAudit, updateProfile, resetDemo, listLedger, placeName, all, L, me } from '../data/api';
+import { listWarehouses, saveWarehouse, warehouseCodeTaken, assignManagers, listUsers, emailTaken, saveUser, resetRefillerPin, resetUserPassword, changePassword, revokeSession, sessionsOf, setRolePermissions, rolePerms, permissions, listReleases, createRelease, setReleaseStatus, rolloutTargets, startRollout, setRolloutStatus, saveSettings, listAudit, updateProfile, resetDemo, listLedger, placeName, all, L, me } from '../data/api';
 import type { Warehouse, User, RoleCode, AppRelease, Rollout } from '../data/types';
 import { PageHeader, Tabs, FilterBar, Card, useGo, useQueryState, Link, roleName, roleTone } from '../components/layout';
 import { Button, Status, Pill, Empty, KV, Avatar, Checkbox, Switch, Segmented, CopyField, Sim, SkelCard, label } from '../components/ui';
@@ -101,20 +101,26 @@ export function UserDetail() {
   const { id = 'new' } = useParams(); const go = useGo(); const run = useAction(); const { confirm } = useApp(); const isNew = id === 'new';
   const cur = isNew ? null : L.user(+id);
   const blank = { full_name: '', email: '', phone: '', role: 'admin' as RoleCode, status: 'active' as User['status'], refiller_code: '', warehouse_ids: [] as number[], machine_ids: [] as number[] };
-  const [v, setV] = useState(blank); const [err, setErr] = useState<Record<string, string>>({}); const [pin, setPin] = useState<string | null>(null); const form = useRef<HTMLDivElement>(null);
+  const [v, setV] = useState(blank); const [err, setErr] = useState<Record<string, string>>({}); const [pin, setPin] = useState<string | null>(null); const [creds, setCreds] = useState<null | { name: string; one_time_password: string | null; machine_pin: string | null }>(null); const [otp, setOtp] = useState<string | null>(null); const form = useRef<HTMLDivElement>(null);
   useEffect(() => { if (cur) setV({ full_name: cur.full_name, email: cur.email, phone: cur.phone, role: cur.role, status: cur.status, refiller_code: cur.refiller_code ?? '', warehouse_ids: [...cur.warehouse_ids], machine_ids: [...cur.machine_ids] }); }, [id]);
   if (!isNew && !cur) return <><PageHeader title="User not found" back={{ to: '/admin/users', label: 'Users' }} /><Empty title="No such user" /></>;
   const set = (k: string, x: unknown) => { setV(s => ({ ...s, [k]: x })); setErr(e => ({ ...e, [k]: '' })); };
   const save = async () => {
-    const e: Record<string, string> = {}; if (!v.full_name.trim()) e.full_name = 'Enter the full name.'; if (!/^\S+@\S+\.\S+$/.test(v.email)) e.email = 'Enter a valid email.'; else if (emailTaken(v.email, cur?.id)) e.email = 'Another user has this email.';
-    if (v.phone && !/^[+\d\s-]{10,15}$/.test(v.phone)) e.phone = 'Enter a valid phone.'; if (v.role === 'refiller' && !/^RF-\d{3,}$/.test(v.refiller_code)) e.refiller_code = 'Use the format RF-001.'; if (v.role === 'refiller' && all.users().some(u => u.refiller_code === v.refiller_code && u.id !== cur?.id)) e.refiller_code = 'Code already used.';
+    const e: Record<string, string> = {}; if (!v.full_name.trim()) e.full_name = 'Enter the full name.'; if (v.email ? !/^\S+@\S+\.\S+$/.test(v.email) : v.role !== 'refiller') e.email = 'Enter a valid email.'; else if (v.email && emailTaken(v.email, cur?.id)) e.email = 'Another user has this email.';
+    if (v.phone && !/^[+\d\s-]{10,15}$/.test(v.phone)) e.phone = 'Enter a valid phone.'; if (v.role === 'refiller' && !/^[A-Z0-9-]{3,20}$/.test(v.refiller_code)) e.refiller_code = 'Use 3–20 letters, digits or "-", e.g. RF-001.'; if (v.role === 'refiller' && all.users().some(u => u.refiller_code === v.refiller_code && u.id !== cur?.id)) e.refiller_code = 'Code already used.';
     if (v.role === 'warehouse_manager' && !v.warehouse_ids.length) e.warehouse_ids = 'Give at least one warehouse.';
     setErr(e); if (Object.keys(e).length) { requestAnimationFrame(() => { const el = form.current?.querySelector<HTMLElement>('[aria-invalid=true]'); el?.focus(); shake(el?.closest('.field')); }); return; }
     if (cur && cur.status !== 'blocked' && v.status === 'blocked' && !await confirm({ title: `Block ${cur.full_name}?`, text: 'Their active sessions are signed out immediately.', danger: true, confirmLabel: 'Block' })) return;
-    if (await run(() => saveUser({ ...v, refiller_code: v.role === 'refiller' ? v.refiller_code : undefined, ...(cur ? { id: cur.id } : {}) }), isNew ? 'User added — invitation email is simulated' : 'User updated')) go('/admin/users');
+    const r = await run(() => saveUser({ ...v, refiller_code: v.role === 'refiller' ? v.refiller_code : undefined, ...(cur ? { id: cur.id } : {}) }), isNew ? 'User added' : 'User updated');
+    if (r && (r.one_time_password || r.machine_pin)) setCreds({ ...r, name: v.full_name }); else if (r) go('/admin/users');
   };
   const sessions = cur ? sessionsOf(cur.id) : [];
-  const locked = cur?.pin_locked_until && Date.parse(cur.pin_locked_until) > Date.now();
+  if (creds) return <><PageHeader title="User added" back={{ to: '/admin/users', label: 'Users' }} sub={`Share these with ${creds.name} now: they are shown only once.`} />
+    <Card><div className="stack">
+      {creds.one_time_password && <Field label="One-time password (dashboard sign-in)"><CopyField value={creds.one_time_password} label="Password" /></Field>}
+      {creds.machine_pin && <div className="stack-sm"><span className="field__label">Machine PIN (with the refiller code)</span><div className="pinbox">{creds.machine_pin.split('').map((c, i) => <span key={i}>{c}</span>)}</div><CopyField value={creds.machine_pin} label="PIN" /></div>}
+      <div className="row"><Button variant="primary" onClick={() => go('/admin/users')}>Done</Button></div>
+    </div></Card></>;
   return <div ref={form}>
     <PageHeader crumb={cur?.full_name ?? 'New user'} title={cur ? cur.full_name : 'Add user'} back={{ to: '/admin/users', label: 'Users' }} sub={cur && <>Created {date(cur.created_at)} · last login {ago(cur.last_login_at)}</>} actions={<><Button onClick={() => go('/admin/users')}>Cancel</Button><Button variant="primary" icon={<Save size={16} />} onClick={save}>{isNew ? 'Add user' : 'Save changes'}</Button></>} />
     <div className="grid g-main-side">
@@ -135,10 +141,14 @@ export function UserDetail() {
         </Card>
       </div>
       <div className="stack">
-        {cur?.role === 'refiller' && <Card title="Machine PIN" sub={<Sim what="Simulated — real PINs are hashed" />}>
-          <KV rows={[['Wrong attempts', `${cur.pin_failed_attempts} / 5`], ['Lock status', locked ? <Pill tone="bad">Locked until {dateTime(cur.pin_locked_until)}</Pill> : <Pill tone="good">Not locked</Pill>]]} />
+        {cur?.role === 'refiller' && <Card title="Machine PIN" sub="6 digits, used with the refiller code at the machine">
+          <KV rows={[['Machine PIN', cur.has_machine_pin ? <Pill tone="good">Set</Pill> : <Pill>Not set</Pill>]]} />
           {pin && <div className="stack-sm" style={{ marginTop: 12 }}><span className="field__label">One-time PIN — share it once</span><div className="pinbox">{pin.split('').map((c, i) => <span key={i}>{c}</span>)}</div><CopyField value={pin} label="PIN" /></div>}
-          <div className="row row--wrap" style={{ marginTop: 12 }}><Button icon={<KeyRound size={16} />} onClick={async () => { if (await confirm({ title: 'Reset machine PIN?', text: 'The old PIN stops working on every machine.', confirmLabel: 'Reset' })) { const p = await run(() => resetRefillerPin(cur.id), 'New PIN generated'); if (p) setPin(p); } }}>Reset machine PIN</Button>{(locked || cur.pin_failed_attempts > 0) && <Button icon={<Unlock size={16} />} onClick={() => run(() => resetRefillerPin(cur.id).then(() => undefined), 'PIN unlocked')}>Unlock</Button>}</div>
+          <div className="row row--wrap" style={{ marginTop: 12 }}><Button icon={<KeyRound size={16} />} onClick={async () => { if (await confirm({ title: 'Reset machine PIN?', text: 'The old PIN stops working on every machine.', confirmLabel: 'Reset' })) { const p = await run(() => resetRefillerPin(cur.id), 'New PIN generated'); if (p) setPin(p); } }}>Reset machine PIN</Button></div><p className="muted" style={{ fontSize: 12, marginTop: 8 }}>Resetting also unlocks a PIN locked after wrong tries.</p>
+        </Card>}
+        {cur?.email && <Card title="Password" sub="Makes a one-time password and signs the user out everywhere">
+          {otp && <div className="stack-sm" style={{ marginBottom: 12 }}><span className="field__label">One-time password: share it once</span><CopyField value={otp} label="Password" /></div>}
+          <Button icon={<KeyRound size={16} />} onClick={async () => { if (await confirm({ title: `Reset ${cur.full_name}'s password?`, text: 'They are signed out everywhere and sign in with the one-time password.', confirmLabel: 'Reset' })) { const p = await run(() => resetUserPassword(cur.id), 'Password reset'); if (p) setOtp(p); } }}>Reset password</Button>
         </Card>}
         {cur && <Card title="Sessions">{sessions.length ? <div className="stack-sm">{sessions.map(s => <div key={s.id} className="row row--between" style={{ fontSize: 13 }}><span className="cell__text"><b style={{ fontWeight: 500 }}>{s.user_agent}</b><small>{s.ip_address} · {ago(s.created_at)}</small></span>{s.revoked_at || Date.parse(s.expires_at) < Date.now() ? <Pill>{s.revoked_at ? 'Signed out' : 'Expired'}</Pill> : <Button size="sm" variant="danger" icon={<LogOut size={14} />} onClick={() => run(() => revokeSession(s.id), 'Session signed out')}>Sign out</Button>}</div>)}</div> : <Empty title="No sessions" />}</Card>}
         <p className="muted" style={{ fontSize: 12 }}>Designation, reporting manager, username and languages come in a later version.</p>
@@ -236,7 +246,7 @@ export function SystemSettings() {
     <div className="vtabs"><div className="vtabs__list" role="tablist" aria-orientation="vertical">{SETTING_TABS.map(x => <button key={x.key} type="button" role="tab" aria-selected={tab === x.key} onClick={() => setTab(x.key)}>{x.label}{x.keys.some(s => v[s.k] != null && v[s.k] !== cur(s.k)) && <span className="badge badge--accent">•</span>}</button>)}</div>
       <div ref={panel} className="stack"><Card title={t.label}><div className="form">{t.keys.map(s => { const meta = all.settings().find(x => x.key === s.k); return <Field key={s.k} label={s.label} error={err[s.k]} hint={<>{meta?.description}{meta?.updated_by ? ` · changed ${ago(meta.updated_at)} by ${L.user(meta.updated_by)?.full_name}` : ''}</>}><span className="row"><Input value={val(s.k)} invalid={!!err[s.k]} inputMode={s.text ? 'tel' : 'numeric'} onChange={e => { setV({ ...v, [s.k]: e.target.value }); setErr({ ...err, [s.k]: '' }); }} style={{ maxWidth: 240 }} /><span className="muted" style={{ fontSize: 13 }}>{s.unit}</span></span></Field>; })}
         {changed.length > 0 && <Field label="Audit note (optional)"><Input value={note} onChange={e => setNote(e.target.value)} placeholder="Why are you changing this?" /></Field>}</div></Card>
-        <Card title="Data in this browser" sub="Everything you create is saved in this browser only (prototype — no server)."><div className="row row--between row--wrap"><span className="muted" style={{ fontSize: 13 }}>Reset removes all machines, products, stock, orders, users and settings, and returns to the empty setup with the default Administrator.</span><Button variant="danger" onClick={async () => { const v = await confirm({ title: 'Reset all data?', text: 'This cannot be undone. Your sign-in is not affected.', danger: true, confirmLabel: 'Reset everything', reason: { label: 'Type RESET to confirm', required: true } }); if (v === false) return; if (v.trim() !== 'RESET') { toast('Not reset — type RESET exactly.', { tone: 'warn' }); return; } resetDemo(); toast('Demo data reset'); }}>Reset all data</Button></div></Card>
+        <Card title="Demo data in this browser" sub="Alerts, service codes, app updates, settings, the audit log and report schedules are still demo data saved in this browser, until their part of the API arrives."><div className="row row--between row--wrap"><span className="muted" style={{ fontSize: 13 }}>Reset clears that demo data. Machines, products, stock, refills, sales and users are in the database and are not affected.</span><Button variant="danger" onClick={async () => { const v = await confirm({ title: 'Reset demo data?', text: 'This cannot be undone. Your sign-in is not affected.', danger: true, confirmLabel: 'Reset demo data', reason: { label: 'Type RESET to confirm', required: true } }); if (v === false) return; if (v.trim() !== 'RESET') { toast('Not reset — type RESET exactly.', { tone: 'warn' }); return; } resetDemo(); toast('Demo data reset'); }}>Reset demo data</Button></div></Card>
       </div></div>
   </>;
 }
@@ -265,11 +275,11 @@ export function AuditLog() {
 
 // ---------- P31 ----------
 export function Profile() {
-  const run = useAction(); const { prefs, setPrefs, toast } = useApp(); const u = me()!;
+  const run = useAction(); const { prefs, setPrefs, toast, signOut } = useApp(); const u = me()!;
   const [v, setV] = useState({ full_name: u.full_name, phone: u.phone }); const [err, setErr] = useState<Record<string, string>>({}); const [pw, setPw] = useState({ cur: '', next: '', confirm: '' }); const [pwErr, setPwErr] = useState<Record<string, string>>({}); const [notify, setNotify] = useState(true);
   const themeRef = useRef<HTMLDivElement>(null);
   const save = async () => { const e: Record<string, string> = {}; if (!v.full_name.trim()) e.full_name = 'Enter your name.'; if (v.phone && !/^[+\d\s-]{10,15}$/.test(v.phone)) e.phone = 'Enter a valid phone.'; setErr(e); if (!Object.keys(e).length) run(() => updateProfile(v), 'Profile updated'); };
-  const changePw = (e: React.MouseEvent) => { const x: Record<string, string> = {}; if (!pw.cur) x.cur = 'Enter your current password.'; if (pw.next.length < 8) x.next = 'At least 8 characters.'; else if (!/\d/.test(pw.next) || !/[A-Za-z]/.test(pw.next)) x.next = 'Use letters and numbers.'; if (pw.confirm !== pw.next) x.confirm = "Passwords don't match."; setPwErr(x); if (Object.keys(x).length) { shake(e.currentTarget); return; } setPw({ cur: '', next: '', confirm: '' }); toast('Password changed (simulated — no account exists)'); };
+  const changePw = (e: React.MouseEvent) => { const x: Record<string, string> = {}; if (!pw.cur) x.cur = 'Enter your current password.'; if (pw.next.length < 10) x.next = 'At least 10 characters.'; else if (!/\d/.test(pw.next) || !/[A-Za-z]/.test(pw.next)) x.next = 'Use letters and numbers.'; if (pw.confirm !== pw.next) x.confirm = "Passwords don't match."; setPwErr(x); if (Object.keys(x).length) { shake(e.currentTarget); return; } const cur_ = pw.cur, next_ = pw.next; setPw({ cur: '', next: '', confirm: '' }); run(() => changePassword(cur_, next_)).then(r => { if (r !== undefined) { toast('Password changed. Sign in with the new password.'); void signOut(); } }); };
   return <>
     <PageHeader title="My profile" sub="Your details and preferences on this device" />
     <div className="grid g-main-side">
@@ -280,7 +290,7 @@ export function Profile() {
           <Field label="Email" hint="Ask an Administrator to change it"><Input value={u.email} disabled /></Field>
           <Field label="Phone" error={err.phone}><Input value={v.phone} invalid={!!err.phone} onChange={e => setV({ ...v, phone: e.target.value })} /></Field>
         </div></Card>
-        <Card title="Reset password" sub={<Sim />}><div className="form__grid form__grid--3">
+        <Card title="Change password" sub="Signs you out on every device, including this one"><div className="form__grid form__grid--3">
           <Field label="Current password" error={pwErr.cur}><Input type="password" autoComplete="current-password" value={pw.cur} invalid={!!pwErr.cur} onChange={e => setPw({ ...pw, cur: e.target.value })} /></Field>
           <Field label="New password" error={pwErr.next}><Input type="password" autoComplete="new-password" value={pw.next} invalid={!!pwErr.next} onChange={e => setPw({ ...pw, next: e.target.value })} /></Field>
           <Field label="Confirm" error={pwErr.confirm}><Input type="password" autoComplete="new-password" value={pw.confirm} invalid={!!pwErr.confirm} onChange={e => setPw({ ...pw, confirm: e.target.value })} /></Field>

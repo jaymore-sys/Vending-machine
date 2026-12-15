@@ -96,7 +96,7 @@ export function Locations() {
     ]} /></Card>
     <LocationModal open={!!edit} edit={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />
     <Drawer open={!!open} onClose={() => setOpen(null)} title={open?.name ?? ''} sub={open && `${label(open.location_type)} · ${open.city}`} foot={open && <Button icon={<Pencil size={16} />} onClick={() => { setEdit(open); setOpen(null); }}>Edit location</Button>}>
-      {open && <div className="stack"><KV rows={[['Address', `${open.address}, ${open.city}, ${open.state} ${open.pincode}`], ['Coordinates', `${open.latitude.toFixed(4)}, ${open.longitude.toFixed(4)}`], ['Contact', `${open.contact_name} · ${open.contact_phone}`], ['Email', open.contact_email || '—'], ['Status', <Status s={open.status} />]]} /><b>Machines at this site</b>{at(open).map(m => <button key={m.id} type="button" className="notice" onClick={() => go(`/machines/${m.machine_code}/overview`)}><Cpu size={16} /><span className="cell__text grow"><b>{m.machine_code} · {m.name}</b><small>{label(m.connectivity)} · {inr(m.sales24, false)} today</small></span><Status s={m.status} /></button>)}{!at(open).length && <Empty title="No machines here" />}</div>}
+      {open && <div className="stack"><KV rows={[['Address', `${open.address}, ${open.city}, ${open.state} ${open.pincode}`], ['Coordinates', open.latitude != null && open.longitude != null ? `${open.latitude.toFixed(4)}, ${open.longitude.toFixed(4)}` : 'Not set'], ['Contact', `${open.contact_name} · ${open.contact_phone}`], ['Email', open.contact_email || '—'], ['Status', <Status s={open.status} />]]} /><b>Machines at this site</b>{at(open).map(m => <button key={m.id} type="button" className="notice" onClick={() => go(`/machines/${m.machine_code}/overview`)}><Cpu size={16} /><span className="cell__text grow"><b>{m.machine_code} · {m.name}</b><small>{label(m.connectivity)} · {inr(m.sales24, false)} today</small></span><Status s={m.status} /></button>)}{!at(open).length && <Empty title="No machines here" />}</div>}
     </Drawer>
   </>;
 }
@@ -110,14 +110,14 @@ export function Models() {
     <Card flush><DataTable id="models" rows={all.models()} rowKey={m => m.id} onRowClick={setEdit} cols={[
       { key: 'n', label: 'Name', render: m => <span className="cell"><span className="notice__ico tone--info"><LayoutGrid size={16} /></span><b>{m.name}</b></span>, sort: m => m.name, optional: false },
       { key: 'mf', label: 'Manufacturer', render: m => m.manufacturer }, { key: 'b', label: 'Board type', render: m => <span className="mono">{m.board_type}</span>, hideMobile: true },
-      { key: 'k', label: 'Kind', render: m => label(m.kind) }, { key: 't', label: 'Trays', render: m => m.tray_count, num: true }, { key: 'p', label: 'Positions', render: m => m.total_slot_positions, num: true },
+      { key: 't', label: 'Trays', render: m => m.tray_count, num: true }, { key: 'p', label: 'Positions', render: m => m.total_slot_positions, num: true },
       { key: 'u', label: 'Machines using it', render: m => used(m), num: true, sort: m => used(m) }, { key: 's', label: 'Status', render: m => <Status s={m.status} /> },
     ]} /></Card>
     <ModelDrawer m={edit} inUse={edit && edit !== 'new' ? used(edit) : 0} onClose={() => setEdit(null)} />
   </>;
 }
 function ModelDrawer({ m, inUse, onClose }: { m: MachineModel | 'new' | null; inUse: number; onClose: () => void }) {
-  const run = useAction(); const blank: Omit<MachineModel, 'id'> = { name: '', manufacturer: '', board_type: '', tray_count: 5, total_slot_positions: 40, notes: '', status: 'active', kind: 'combo', layout: [] };
+  const run = useAction(); const blank: Omit<MachineModel, 'id'> = { name: '', manufacturer: '', board_type: '', tray_count: 5, total_slot_positions: 40, notes: '', status: 'active', layout: [] };
   const [v, setV] = useState(blank); const [perTray, setPerTray] = useState(8); const [err, setErr] = useState<Record<string, string>>({});
   const gen = (trays: number, per: number, prev: LayoutSlot[] = []): LayoutSlot[] => Array.from({ length: trays * per }, (_, i) => { const tray = Math.floor(i / per) + 1, slot_no = (tray - 1) * 8 + (i % per) + 1; return prev.find(p => p.slot_no === slot_no) ?? { tray_no: tray, slot_no, slot_type: 'spring', default_capacity: 10, is_usable: true }; });
   useEffect(() => { if (!m) return; const x = m === 'new' ? { ...blank, layout: gen(5, 8) } : { ...m, layout: m.layout.map(s => ({ ...s })) }; setV(x); setPerTray(m === 'new' ? 8 : Math.max(...x.layout.map(s => ((s.slot_no - 1) % 8) + 1))); setErr({}); }, [m]);
@@ -131,7 +131,7 @@ function ModelDrawer({ m, inUse, onClose }: { m: MachineModel | 'new' | null; in
         <Field label="Name" required error={err.name}><Input value={v.name} invalid={!!err.name} onChange={e => setV({ ...v, name: e.target.value })} /></Field>
         <Field label="Manufacturer" required error={err.manufacturer}><Input value={v.manufacturer} invalid={!!err.manufacturer} onChange={e => setV({ ...v, manufacturer: e.target.value })} /></Field>
         <Field label="Board type"><Input value={v.board_type} onChange={e => setV({ ...v, board_type: e.target.value })} /></Field>
-        <Field label="Kind"><Select value={v.kind} onChange={e => setV({ ...v, kind: e.target.value as 'combo' })}><option value="cold">Cold drinks</option><option value="snack">Snacks (ambient)</option><option value="combo">Combo</option></Select></Field>
+        
         <Field label="Trays"><Stepper value={v.tray_count} onChange={x => reshape(x, perTray)} min={1} max={8} label="Trays" /></Field>
         <Field label="Slots per tray"><Stepper value={perTray} onChange={x => { setPerTray(x); reshape(v.tray_count, x); }} min={1} max={8} label="Slots per tray" /></Field>
         <Field label="Status"><Select value={v.status} onChange={e => setV({ ...v, status: e.target.value as 'active' })}><option value="active">Active</option><option value="inactive">Inactive</option></Select></Field>

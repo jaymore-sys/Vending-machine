@@ -4,7 +4,7 @@ import { Plus, ChevronDown, Download, Power, PowerOff, Boxes, RefreshCw, Externa
 import { useApp, useData, useAction } from '../state/app';
 import { listMachines, setMachineStatus, issueCommand, updateMachine, createMachines, all, can, type MachineRow } from '../data/api';
 import { PageHeader, Tabs, FilterBar, useGo, useQueryState, Card, Link } from '../components/layout';
-import { Button, Status, Pill, Chips, Meter, fillTone, LiveDot, Empty, Segmented, Checkbox, label, Sim, Stepper } from '../components/ui';
+import { Button, Status, Pill, Chips, Meter, fillTone, LiveDot, Empty, Segmented, Checkbox, label, Stepper } from '../components/ui';
 import { SearchInput, Combobox, MultiSelect, Field } from '../components/forms';
 import { Modal, MenuButton, Popover } from '../components/overlays';
 import { DataTable, type Col } from '../components/table';
@@ -30,7 +30,7 @@ export function Machines() {
   const canEdit = can('machines.edit'), canSuspend = can('machines.suspend'), canCmd = can('machines.command');
   const suspend = async (ids: number[]) => { const reason = await confirm({ title: `Suspend ${ids.length} machine${ids.length > 1 ? 's' : ''}?`, text: 'Suspended machines move to Out of service and stop selling. The reason is saved in the audit log.', danger: true, confirmLabel: 'Suspend', reason: { label: 'Reason', required: true, placeholder: 'e.g. Site closed for renovation' } }); if (reason) await run(() => setMachineStatus(ids, 'out_of_service', reason), `${ids.length} machine${ids.length > 1 ? 's' : ''} suspended`); return !!reason; };
   const activate = (ids: number[]) => run(() => setMachineStatus(ids, 'active', 'Activated from dashboard'), `${ids.length} machine${ids.length > 1 ? 's' : ''} activated`);
-  const sync = (ms: MachineRow[]) => run(async () => { for (const m of ms) await issueCommand(m.id, 'sync_config', { version: m.config_version }); return ms.length; }, n => `Sync command sent to ${n} machine${n > 1 ? 's' : ''} (simulated)`);
+  const sync = (ms: MachineRow[]) => run(async () => { for (const m of ms) await issueCommand(m.id, 'sync_config', { version: m.config_version }); return ms.length; }, n => `Config published for ${n} machine${n > 1 ? 's' : ''} · each downloads it when it connects`);
   const cols: Col<MachineRow>[] = [
     { key: 'machine', label: 'Machine', render: m => <span className="cell__text"><b className="mono">{m.machine_code}</b><small>{m.name}</small></span>, sort: m => m.machine_code, optional: false },
     { key: 'location', label: 'Location', render: m => <span className="cell__text"><b style={{ fontWeight: 500 }}>{m.location.name}</b><small>{m.location.city}</small></span>, sort: m => m.location.name, hideMobile: true },
@@ -135,7 +135,7 @@ function CreateMultiple({ open, onClose }: { open: boolean; onClose: () => void 
         <Field label="Location" required><Combobox value={v.location} onChange={x => setV({ ...v, location: x })} options={all.locations().map(l => ({ value: l.id, label: l.name, sub: l.city }))} /></Field>
         <Field label="Groups"><MultiSelect value={v.groups} onChange={x => setV({ ...v, groups: x })} options={all.groups().map(g => ({ value: g.id, label: g.name }))} placeholder="No group" /></Field>
       </div>
-      <p className="muted" style={{ fontSize: 12 }}>New machines start as <b>New (not activated)</b> until their screen is paired. <Sim /></p>
+      <p className="muted" style={{ fontSize: 12 }}>New machines start as <b>New (not activated)</b> until their screen is paired.</p>
     </div>
   </Modal>;
 }

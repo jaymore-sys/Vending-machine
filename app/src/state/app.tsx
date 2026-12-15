@@ -2,6 +2,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { session, startSimulation, toSessionUser, type SessionUser } from '../data/api';
 import * as auth from '../data/auth';
+import { loadAll, liveReady } from '../data/live';
+import { clearLive } from '../data/db';
 import { subscribe, dbVersion, setSaveErrorHandler } from '../data/db';
 
 // ---------- prefs ----------
@@ -29,7 +31,8 @@ export type AuthStatus = 'checking' | 'in' | 'out';
 const AppCtx = createContext<Ctx>(null as unknown as Ctx);
 // Page load: one refresh with the httpOnly cookie decides between the app and the login page (shared across StrictMode's double mount).
 let restoring: Promise<auth.AuthUser | null> | null = null;
-const restoreSession = () => (restoring ??= auth.refresh().catch(() => null));
+// …and, when signed in, start filling the store from the database (screens wait for it through useData).
+const restoreSession = () => (restoring ??= auth.refresh().then(u => { void loadAll(); return u; }, () => null));
 export const useApp = () => useContext(AppCtx);
 
 export function AppProvider({ children }: { children: ReactNode }) {
@@ -45,13 +48,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const apply = useCallback((u: auth.AuthUser | null) => {
     const su = u ? toSessionUser(u) : null;
     if (session.user && su && session.user.id !== su.id) { sessionStorage.removeItem('vt24:wh'); session.warehouseId = null; setWh(null); }   // another person signed in
-    session.user = su; session.userId = su?.id ?? null; setUser(su);
+    session.user = su; session.userId = su?.id ?? null; setUser(su); if (!su) clearLive();
     setAuthStatus(su ? 'in' : 'out'); if (su) setAuthNotice(null);
   }, []);
   useEffect(() => { sessionStorage.removeItem('vt24:user'); let live = true; restoreSession().then(u => { if (live) apply(u); }); return () => { live = false; }; }, [apply]);
   useEffect(() => { if (user) startSimulation(); }, [user]);
   const signIn = useCallback(async (email: string, password: string) => {
-    const u = await auth.login(email, password); restoring = Promise.resolve(u);
+    const u = await auth.login(email, password); void loadAll(); restoring = Promise.resolve(u);
     return { user: toSessionUser(u), commit: () => { sessionStorage.removeItem('vt24:wh'); session.warehouseId = null; setWh(null); apply(u); } };
   }, [apply]);
   const signOut = useCallback(async () => { try { await auth.logout(); } catch { /* the local session ends anyway */ } restoring = Promise.resolve(null); sessionStorage.removeItem('vt24:wh'); apply(null); }, [apply]);
@@ -92,7 +95,7 @@ export function useData<X>(fn: () => Promise<X>, deps: unknown[] = []) {
     const hard = key !== keyRef.current; keyRef.current = key;
     if (hard) set(s => ({ data: s.data, loading: true }));
     const started = performance.now();
-    fn().then(d => { if (live) set({ data: d, loading: false }); }).catch((e: Error) => { if (live) set(s => ({ ...s, loading: false, error: e.message })); void started; });
+    liveReady().then(fn).then(d => { if (live) set({ data: d, loading: false }); }).catch((e: Error) => { if (live) set(s => ({ ...s, loading: false, error: e.message })); void started; });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, v, warehouseId, user?.id, nonce]);

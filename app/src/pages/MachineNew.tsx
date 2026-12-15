@@ -2,13 +2,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Plus, KeyRound, Cpu, LayoutGrid, Smartphone } from 'lucide-react';
 import { useApp, useAction } from '../state/app';
-import { all, codeTaken, serialTaken, suggestCode, createMachine, simulatePairing, saveLocation, L } from '../data/api';
+import { all, codeTaken, serialTaken, suggestCode, createMachine, saveLocation, L } from '../data/api';
 import type { PairingCode, Machine, Location } from '../data/types';
 import { PageHeader, Card, useGo } from '../components/layout';
-import { Button, Switch, Stepper, CopyField, Countdown, KV, Sim, Pill, label } from '../components/ui';
+import { Button, Switch, Stepper, CopyField, Countdown, KV, Empty, Pill, label } from '../components/ui';
 import { Field, Input, Combobox, MultiSelect, Steps, Select } from '../components/forms';
 import { Modal } from '../components/overlays';
-import { gsap, E, t, shake, reduced, floatUp } from '../motion';
+import { gsap, E, t, shake, reduced } from '../motion';
 
 import { date, num, plural } from '../lib/format';
 
@@ -21,7 +21,7 @@ export function MachineNew() {
   const [v, setV] = useState<V>({ name: '', machine_code: suggestCode(), serial_number: '', model_id: null, warehouse_id: warehouseId, location_id: null, group_ids: [], installed_at: '', working_start_time: '08:00', working_end_time: '22:00', refill_window_start: '06:00', refill_window_end: '09:00' });
   const [cap, setCap] = useState<Record<number, number>>({}); const [usable, setUsable] = useState<Record<number, boolean>>({});
   const [err, setErr] = useState<Partial<Record<keyof V, string>>>({}); const [dirty, setDirty] = useState(false);
-  const [done, setDone] = useState<{ machine: Machine; pin: PairingCode } | null>(null); const [locModal, setLocModal] = useState(false);
+  const [done, setDone] = useState<{ machine: Machine; pin: PairingCode | null } | null>(null); const [locModal, setLocModal] = useState(false);
   const body = useRef<HTMLDivElement>(null), dir = useRef(1);
   const model = v.model_id ? L.model(v.model_id) : null;
   const set = <K extends keyof V>(k: K, x: V[K]) => { setV(s => ({ ...s, [k]: x })); setErr(e => ({ ...e, [k]: undefined })); setDirty(true); };
@@ -75,25 +75,19 @@ export function MachineNew() {
   </>;
 }
 
-function Success({ r, onAnother }: { r: { machine: Machine; pin: PairingCode }; onAnother: () => void }) {
-  const go = useGo(); const { toast } = useApp(); const pinRef = useRef<HTMLDivElement>(null); const [paired, setPaired] = useState<null | string>(null); const [typed, setTyped] = useState(r.pin.code); const [busy, setBusy] = useState(false);
+function Success({ r, onAnother }: { r: { machine: Machine; pin: PairingCode | null }; onAnother: () => void }) {
+  const go = useGo(); const pinRef = useRef<HTMLDivElement>(null); const p = r.pin;
   useLayoutEffect(() => { const d = pinRef.current?.querySelectorAll('span'); if (d && !reduced()) gsap.fromTo(d, { rotateX: -90, opacity: 0, y: 10 }, { rotateX: 0, opacity: 1, y: 0, duration: t(0.6), ease: 'back.out(2)', stagger: 0.07, delay: 0.3 }); }, []);
-  const total = Date.parse(r.pin.expires_at) - Date.parse(r.pin.created_at);
-  const sim = async (e: React.MouseEvent<HTMLButtonElement>) => { const btn = e.currentTarget; setBusy(true); const x = await simulatePairing(r.machine.id, typed); setBusy(false); if (x.ok) { setPaired(x.message); floatUp(btn, 'Online'); } else { setPaired(null); toast(x.message, { tone: 'bad' }); } };
   return <div className="grid g-2">
-    <Card title={<span className="row"><KeyRound size={18} />Pairing PIN</span>} sub="One-time code — the technician types it on the machine screen (WF §2 step 4).">
-      <div className="stack">
-        <div ref={pinRef} className="pinbox" aria-label={`PIN ${r.pin.code.split('').join(' ')}`} style={{ perspective: 400 }}>{r.pin.code.split('').map((c, i) => <span key={i}>{c}</span>)}</div>
-        <div className="row row--between row--wrap"><CopyField value={r.pin.code} label="PIN" /><Countdown to={r.pin.expires_at} total={total} /></div>
-        <p className="muted" style={{ fontSize: 12 }}>Expires {date(r.pin.expires_at)} · locks after 5 wrong tries · a new PIN cancels this one.</p>
-      </div>
+    <Card title={<span className="row"><KeyRound size={18} />Pairing PIN</span>} sub="One-time code: the technician types it on the machine's tablet (WF §2 step 4). It is shown only now.">
+      {p?.code ? <div className="stack">
+        <div ref={pinRef} className="pinbox" aria-label={`PIN ${p.code.split('').join(' ')}`} style={{ perspective: 400 }}>{p.code.split('').map((c, i) => <span key={i}>{c}</span>)}</div>
+        <div className="row row--between row--wrap"><CopyField value={p.code} label="PIN" /><Countdown to={p.expires_at} total={Date.parse(p.expires_at) - Date.parse(p.created_at)} /></div>
+        <p className="muted" style={{ fontSize: 12 }}>Expires {date(p.expires_at)} · usable once · a new PIN cancels this one. Lost it? Generate a new one on the machine page.</p>
+      </div> : <Empty title="No PIN made" text="Your role can't pair machines. Someone with pairing access generates the PIN on the machine page." />}
     </Card>
-    <Card title={<span className="row"><Smartphone size={18} />Device status</span>} sub={<Sim what="Simulated device" />}>
-      <div className="stack">
-        {paired ? <div className="row"><span className="notice__ico tone--good"><Check size={18} /></span><span className="cell__text"><b>{paired}</b><small>Device registered, setup downloaded, machine now Active.</small></span></div>
-          : <div className="row"><span className="spin" /><span className="cell__text"><b>Waiting for device…</b><small>{r.machine.machine_code} stays New until a screen pairs.</small></span></div>}
-        {!paired && <div className="stack-sm"><span className="field__label">Simulate the technician entering this PIN on the screen</span><span className="row"><Input className="mono" value={typed} onChange={e => setTyped(e.target.value.replace(/\D/g, '').slice(0, 6))} aria-label="PIN typed on the device" style={{ maxWidth: 140 }} /><Button variant="soft" loading={busy} icon={<Cpu size={16} />} onClick={sim}>Simulate device paired</Button></span></div>}
-      </div>
+    <Card title={<span className="row"><Smartphone size={18} />Device status</span>}>
+      <div className="row"><span className="spin" /><span className="cell__text"><b>Waiting for the tablet…</b><small>{r.machine.machine_code} stays New until its tablet is paired with this PIN. The machine page shows the paired tablet.</small></span></div>
     </Card>
     <Card title="Next steps" className="form__full"><div className="row row--wrap">
       <Button variant="primary" icon={<Cpu size={16} />} onClick={() => go(`/machines/${r.machine.machine_code}/overview`)}>Open machine</Button>
@@ -105,12 +99,12 @@ function Success({ r, onAnother }: { r: { machine: Machine; pin: PairingCode }; 
 
 export function LocationModal({ open, onClose, onSaved, edit }: { open: boolean; onClose: () => void; onSaved?: (id: number) => void; edit?: Location | null }) {
   const run = useAction();
-  const blank: Omit<Location, 'id'> = { name: '', location_type: 'office', address: '', city: '', state: '', pincode: '', latitude: 19.07, longitude: 72.87, contact_name: '', contact_phone: '', contact_email: '', status: 'active' };
+  const blank: Omit<Location, 'id'> = { name: '', location_type: 'office', address: '', city: '', state: '', pincode: '', latitude: null, longitude: null, contact_name: '', contact_phone: '', contact_email: '', status: 'active' };
   const [v, setV] = useState<Omit<Location, 'id'> & { id?: number }>(blank); const [err, setErr] = useState<Record<string, string>>({}); const key = `${open}${edit?.id}`;
   useLayoutEffect(() => { if (open) { setV(edit ? { ...edit } : blank); setErr({}); } }, [key]);
   const set = (k: string, x: unknown) => setV(s => ({ ...s, [k]: x }));
   const save = async () => {
-    const e: Record<string, string> = {}; if (!v.name.trim()) e.name = 'Enter a name.'; if (!v.city.trim()) e.city = 'Enter a city.'; if (v.pincode && !/^\d{6}$/.test(v.pincode)) e.pincode = 'PIN code has 6 digits.'; if (v.latitude < 6 || v.latitude > 37.5) e.latitude = 'Latitude must be inside India (6–37.5).'; if (v.longitude < 68 || v.longitude > 97.5) e.longitude = 'Longitude must be inside India (68–97.5).'; if (v.contact_phone && !/^[+\d\s-]{10,15}$/.test(v.contact_phone)) e.contact_phone = 'Enter a valid phone number.';
+    const e: Record<string, string> = {}; if (!v.name.trim()) e.name = 'Enter a name.'; if (!v.city.trim()) e.city = 'Enter a city.'; if (v.pincode && !/^\d{6}$/.test(v.pincode)) e.pincode = 'PIN code has 6 digits.'; if (v.latitude != null && (v.latitude < 6 || v.latitude > 37.5)) e.latitude = 'Latitude must be inside India (6–37.5).'; if (v.longitude != null && (v.longitude < 68 || v.longitude > 97.5)) e.longitude = 'Longitude must be inside India (68–97.5).'; if (v.contact_phone && !/^[+\d\s-]{10,15}$/.test(v.contact_phone)) e.contact_phone = 'Enter a valid phone number.';
     setErr(e); if (Object.keys(e).length) return;
     if (await run(() => saveLocation(v), `Location ${v.id ? 'updated' : 'added'}`)) { onSaved?.(v.id ?? all.locations().length); onClose(); }
   };
@@ -123,8 +117,8 @@ export function LocationModal({ open, onClose, onSaved, edit }: { open: boolean;
       <Field label="State"><Input value={v.state} onChange={e => set('state', e.target.value)} /></Field>
       <Field label="PIN code" error={err.pincode}><Input inputMode="numeric" value={v.pincode} invalid={!!err.pincode} onChange={e => set('pincode', e.target.value)} /></Field>
       <Field label="Status"><Select value={v.status} onChange={e => set('status', e.target.value)}><option value="active">Active</option><option value="inactive">Inactive</option></Select></Field>
-      <Field label="Latitude" error={err.latitude}><Input type="number" step="0.0001" value={v.latitude} invalid={!!err.latitude} onChange={e => set('latitude', +e.target.value)} /></Field>
-      <Field label="Longitude" error={err.longitude}><Input type="number" step="0.0001" value={v.longitude} invalid={!!err.longitude} onChange={e => set('longitude', +e.target.value)} /></Field>
+      <Field label="Latitude" error={err.latitude}><Input type="number" step="0.0001" value={v.latitude ?? ''} invalid={!!err.latitude} onChange={e => set('latitude', e.target.value === '' ? null : +e.target.value)} /></Field>
+      <Field label="Longitude" error={err.longitude}><Input type="number" step="0.0001" value={v.longitude ?? ''} invalid={!!err.longitude} onChange={e => set('longitude', e.target.value === '' ? null : +e.target.value)} /></Field>
       <Field label="Contact name"><Input value={v.contact_name} onChange={e => set('contact_name', e.target.value)} /></Field>
       <Field label="Contact phone" error={err.contact_phone}><Input type="tel" value={v.contact_phone} invalid={!!err.contact_phone} onChange={e => set('contact_phone', e.target.value)} /></Field>
       <Field label="Contact email" full><Input type="email" value={v.contact_email} onChange={e => set('contact_email', e.target.value)} /></Field>

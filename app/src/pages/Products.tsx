@@ -155,7 +155,7 @@ export function ProductForm() {
         </Card>
       </div>
       <div className="stack">
-        <Card title="Images" sub="Primary image is shown on the kiosk"><ImageUpload value={v.images as UploadImage[]} onChange={x => set('images', x)} /><p className="muted" style={{ fontSize: 12, marginTop: 8 }}>Removed images stay inactive for 30 days. <Sim what="Simulated storage" /></p></Card>
+        <Card title="Images" sub="Primary image is shown on the kiosk"><ImageUpload value={v.images as UploadImage[]} onChange={x => set('images', x)} /><p className="muted" style={{ fontSize: 12, marginTop: 8 }}>Images are stored as an 800 px WebP with a 300 px thumbnail; JPG, PNG or WebP up to 5 MB.</p></Card>
         <Card title="Inventory"><div className="form">
           <Field label="Low-stock threshold" hint="Warehouse units at or below this are flagged"><Input type="number" min={0} value={v.low_stock_threshold} onChange={e => set('low_stock_threshold', +e.target.value)} /></Field>
           <label className="row row--between"><span>Popular (shown first on kiosk)</span><Switch checked={v.is_popular} onChange={x => set('is_popular', x)} label="Popular" /></label>

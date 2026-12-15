@@ -15,13 +15,13 @@ VendTech24 is a vending-machine management SaaS. This repository currently holds
 ## Current scope
 In scope: dashboard UI/UX, frontend (React + Vite + TypeScript), page features, business workflows against **mock data**, components, design consistency, animations and micro-interactions.
 Out of scope: database, backend, payment gateway, hardware integration, final branding (logo, brand colours).
-API integration (approved 8 Dec 2026, one module at a time per the backend team's API parts): sign-in / session is live via `src/data/auth.ts` (Dashboard API Part 1); every other module stays on mock data until its endpoints are published.
+API integration (approved 8 Dec 2026): Parts 1–7 are live. Sign-in / session in `src/data/auth.ts`; `src/data/live.ts` fills the in-memory store from the API after sign-in and `api.ts` sends every change to the API and re-reads what it touched. Alerts, service codes, app updates, settings, audit log and report history (Parts 8–9, not published) stay on demo data, marked "Demo data" in the top bar.
 
 ## Rules
 1. **Plan first.** Don't write application code until the plan in `docs/plan/` is approved. *(Status: approved 2 Dec 2026; prototype built.)*
 2. **No skipped features.** Every feature in PAGE_DESIGN_MAPPING must be built or listed as held in REQUIREMENT_GAPS. Don't add features from the templates that aren't approved (no wallets, invoices, CRM deals, AI panel unless approved).
 3. **Functional, not decorative.** Every visible control works against mock data: filters filter, search searches, sort sorts, pagination pages, forms validate, overlays open and close, charts react to filters.
-4. **Mock data is centralised** in `src/data/` behind `api.ts`, typed after the schema (snake_case, money in paise, UTC timestamps). Components never import seed data directly.
+4. **Data is centralised** in `src/data/` behind `api.ts`, typed after the schema (snake_case, money in paise, UTC timestamps). Components never call the API or import seed data directly.
 5. **Simulated means labelled.** Anything that would need the backend, a device, email or a payment gateway uses `SimulatedBadge` and must never claim a real effect.
 6. **Tokens only.** No colour, radius, shadow, font-size or spacing literals in components; use `src/styles/tokens.css`. Colours are still temporary and must stay swappable. The company logo (Valencia Nutrition, supplied 3 Dec 2026) lives in `app/public/brand/`; real product cans for the CSS preloader in `app/public/preloader/` (cut-outs from drinkvalencia.com); the WebGL preloader (`src/preloader/gl.ts`) uses the client's vending-machine model, compressed, at `app/public/preloader/models/vending-machine.glb`.
 7. **Motion through the motion system.** Use `src/motion/` primitives and IDs from MASTER_ANIMATIONS (P / S / M / C / D). No ad-hoc durations or eases. Respect reduced motion (`t()` wrapper). Don't downgrade a GSAP reference interaction to a generic CSS fade.

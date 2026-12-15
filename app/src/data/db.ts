@@ -1,5 +1,5 @@
-// Mock database (G-31). Starts EMPTY apart from setup lists (roles, permissions, settings, machine models,
-// categories) and one Administrator account; everything users create is saved in this browser (localStorage).
+// In-memory store the screens read. Database collections (LIVE_KEYS) are filled from the API by data/live.ts;
+// the rest (alerts, service codes, app updates, settings, audit, report schedules) is demo data saved in this browser.
 import type * as T from './types';
 
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
@@ -71,21 +71,28 @@ function seed(): DB {
 }
 
 // ---------- persistence (this browser only) ----------
-const KEY = 'vt24:db', VERSION = 2;
+// Collections that come from the database (data/live.ts): filled after sign-in, never saved in the browser.
+export const LIVE_KEYS = ['roles', 'permissions', 'role_permissions', 'users', 'sessions', 'warehouses', 'locations', 'groups', 'models', 'machines', 'slots', 'config_versions', 'devices', 'pairing_codes', 'status_history', 'commands', 'brands', 'categories', 'products', 'batches', 'price_history', 'warehouse_inventory', 'refiller_inventory', 'receipts', 'adjustments', 'ledger', 'refill_tasks', 'orders', 'refunds'] as const;
+const emptyLive = (): Pick<DB, (typeof LIVE_KEYS)[number]> => ({ roles: [], permissions: [], role_permissions: { administrator: [], admin: [], warehouse_manager: [], refiller: [] }, users: [], sessions: [], warehouses: [], locations: [], groups: [], models: [], machines: [], slots: [], config_versions: [], devices: [], pairing_codes: [], status_history: [], commands: [], brands: [], categories: [], products: [], batches: [], price_history: [], warehouse_inventory: [], refiller_inventory: [], receipts: [], adjustments: [], ledger: [], refill_tasks: [], orders: [], refunds: [] });
+const KEY = 'vt24:db', VERSION = 3;
 function load(): DB {
-  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d.__v === VERSION) { delete d.__v; return d as DB; } } } catch { /* corrupt or blocked storage: start fresh */ }
-  return seed();
+  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d.__v === VERSION) { delete d.__v; return { ...d, ...emptyLive() } as DB; } } } catch { /* corrupt or blocked storage: start fresh */ }
+  try { localStorage.removeItem(KEY); } catch { /* blocked */ }   // older versions also held the demo machines, products, users …
+  return { ...seed(), ...emptyLive() };
 }
+/** Sign-out: forget everything that came from the database. */
+export function clearLive() { Object.assign(db, emptyLive()); bump(); }
+const demoOnly = (d: DB) => { const o: Record<string, unknown> = { ...d }; for (const k of LIVE_KEYS) delete o[k]; return o; };
 export let db: DB = load();
 let saveTimer = 0; let onSaveError: ((e: Error) => void) | null = null;
 export const setSaveErrorHandler = (f: (e: Error) => void) => { onSaveError = f; };
-const save = () => { clearTimeout(saveTimer); saveTimer = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify({ ...db, __v: VERSION })); } catch (e) { onSaveError?.(e as Error); } }, 200); };
+const save = () => { clearTimeout(saveTimer); saveTimer = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify({ ...demoOnly(db), __v: VERSION })); } catch (e) { onSaveError?.(e as Error); } }, 200); };
 // change notification so mounted views refetch after mutations
 let version = 0; const subs = new Set<() => void>();
 export const dbVersion = () => version;
 export const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const bump = () => { version++; save(); subs.forEach(f => f()); };
-/** Wipes everything this browser saved and returns to the empty setup. */
-export function resetDemo() { db = seed(); try { localStorage.removeItem(KEY); } catch { /* ignore */ } bump(); }
+/** Wipes the demo data this browser saved (alerts, app updates, settings, audit, reports); database data is untouched. */
+export function resetDemo() { const live = Object.fromEntries(LIVE_KEYS.map(k => [k, db[k]])); db = { ...seed(), ...live } as DB; try { localStorage.removeItem(KEY); } catch { /* ignore */ } bump(); }
 export const nextSeq = (k: string, start = 1000) => (db.seq[k] = (db.seq[k] ?? start) + 1);
 export const MS = { MIN, HOUR, DAY };

@@ -111,15 +111,17 @@ export function Heatmap({ values, fmt }: { values: number[]; fmt: (n: number) =>
 }
 
 // ---------- C7 India dotted map with pins + zoom ----------
-export interface Pin { id: number | string; lat: number; lon: number; label: string; tone: 'good' | 'warn' | 'bad' | 'muted'; size?: number }
+export interface Pin { id: number | string; lat: number | null; lon: number | null; label: string; tone: 'good' | 'warn' | 'bad' | 'muted'; size?: number }
 const B = (dots as { bounds: { lonMin: number; lonMax: number; latMin: number; latMax: number } }).bounds, K = 10;
 const px = (lon: number) => (lon - B.lonMin) * K, py = (lat: number) => (B.latMax - lat) * K;
 const MW = (B.lonMax - B.lonMin) * K, MH = (B.latMax - B.latMin) * K;
-export function IndiaMap({ pins, onPin, height = 360 }: { pins: Pin[]; onPin?: (p: Pin) => void; height?: number }) {
+type Placed = Pin & { lat: number; lon: number };
+export function IndiaMap({ pins: allPins, onPin, height = 360 }: { pins: Pin[]; onPin?: (p: Pin) => void; height?: number }) {
+  const pins = useMemo(() => allPins.filter((p): p is Placed => p.lat != null && p.lon != null), [allPins]);   // sites without coordinates aren't drawn
   const svg = useRef<SVGSVGElement>(null); const [vb, setVb] = useState({ x: 0, y: 0, w: MW, h: MH }); const [hover, setHover] = useState<Pin | null>(null);
   const zoomTo = (f: number, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2) => { const w = Math.max(MW / 6, Math.min(MW, vb.w * f)), h = (w / MW) * MH; const next = { x: Math.max(0, Math.min(MW - w, cx - w / 2)), y: Math.max(0, Math.min(MH - h, cy - h / 2)), w, h }; const st = { ...vb }; gsap.to(st, { ...next, duration: t(0.6), ease: E.inOut, onUpdate: () => setVb({ ...st }) }); };
   useLayoutEffect(() => { const ps = svg.current?.querySelectorAll('.map__pin'); if (ps?.length && !reduced()) gsap.fromTo(ps, { scale: 0, transformOrigin: '50% 50%' }, { scale: 1, duration: 0.6, ease: E.popStrong, stagger: 0.02, delay: 0.3 }); }, [pins.length]);
-  const grouped = useMemo(() => { const m = new Map<string, Pin[]>(); pins.forEach(p => { const k = `${p.lat.toFixed(2)},${p.lon.toFixed(2)}`; m.set(k, [...(m.get(k) ?? []), p]); }); return [...m.values()]; }, [pins]);
+  const grouped = useMemo(() => { const m = new Map<string, Placed[]>(); pins.forEach(p => { const k = `${p.lat.toFixed(2)},${p.lon.toFixed(2)}`; m.set(k, [...(m.get(k) ?? []), p]); }); return [...m.values()]; }, [pins]);
   const color = { good: 'var(--good)', warn: 'var(--warn)', bad: 'var(--bad)', muted: 'var(--muted)' };
   const r = (vb.w / MW) * 7;
   return <div className="map" style={{ height }}>

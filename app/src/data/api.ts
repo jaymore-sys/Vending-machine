@@ -2,10 +2,12 @@
 // Every function is async with simulated latency so loading states are real. "Simulated" effects are marked in the UI.
 // LIVE: sign-in, session and the signed-in user (role, permissions, access scope) come from the real API (data/auth.ts).
 // MOCK: every other module below still reads and writes the browser demo data until its endpoints are published.
-import { db, bump, NOW, TODAY, iso, nextSeq, MS, resetDemo as reset } from './db';
+import { db, bump, NOW, TODAY, iso, MS, resetDemo as reset } from './db';
 import type * as T from './types';
 import { inr } from '../lib/format';
 import type { AuthScope, AuthUser } from './auth';
+import { API_BASE, authToken } from './auth';
+import { send, reload, pinCache } from './live';
 
 const { MIN, HOUR, DAY } = MS;
 /** The signed-in user from GET /admin/me (real), shaped like the mock User so mock modules keep working. */
@@ -17,6 +19,7 @@ export const toSessionUser = (u: AuthUser): SessionUser => ({
   status: 'active', pin_failed_attempts: 0, pin_locked_until: null, created_at: u.last_login_at ?? '', tint: 0,
 });
 const wait = <X,>(v: X, ms = 250 + Math.random() * 350): Promise<X> => new Promise((res, rej) => setTimeout(() => (Math.random() < session.errorRate ? rej(new Error('Simulated server error')) : res(v)), ms));
+const body = (o: Record<string, unknown>, update: boolean) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [k, v === '' || (typeof v === 'number' && Number.isNaN(v)) ? (update ? null : undefined) : v]).filter(([, v]) => v !== undefined));
 const now = () => Date.now();
 const rid = (n = 14) => Array.from({ length: n }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 export const resetDemo = () => { reset(); };
@@ -33,21 +36,18 @@ const PERM_ALIAS: Record<string, string> = {
 };
 export const can = (perm: string) => !!session.user?.permissions.includes(PERM_ALIAS[perm] ?? perm);
 /** Access scope from /admin/me: scope.all sees everything, otherwise only the listed warehouses and machines. */
+/** The API already limits lists to the user's warehouses and machines (Parts 3–7 §1); the switcher narrows to one warehouse. */
 export function machineScope(): T.Machine[] {
-  const u = me(); if (!u) return [];
-  let ms = db.machines;
-  if (!u.scope.all) ms = ms.filter(m => u.machine_ids.includes(m.id) || u.warehouse_ids.includes(m.warehouse_id));
-  if (session.warehouseId) ms = ms.filter(m => m.warehouse_id === session.warehouseId);
-  return ms;
+  if (!me()) return [];
+  return session.warehouseId ? db.machines.filter(m => m.warehouse_id === session.warehouseId) : db.machines;
 }
-export const warehousesForUser = () => { const u = me(); if (!u) return []; return u.scope.all ? db.warehouses : db.warehouses.filter(w => u.warehouse_ids.includes(w.id) || db.machines.some(m => m.warehouse_id === w.id && u.machine_ids.includes(m.id))); };
+export const warehousesForUser = () => (me() ? db.warehouses : []);
 const scopeIds = () => new Set(machineScope().map(m => m.id));
 const whScope = () => (session.warehouseId ? [session.warehouseId] : warehousesForUser().map(w => w.id));
 
 function audit(action: string, entity_type: string, entity_id: string | number, old_values: Record<string, unknown> | null = null, new_values: Record<string, unknown> | null = null, reason: string | null = null) {
   db.audit.unshift({ id: db.audit.length + 1, actor_user_id: session.userId, actor_machine_id: null, action, entity_type, entity_id: String(entity_id), old_values, new_values, reason, ip_address: '49.36.10.24', created_at: iso(now()) });
 }
-function ledger(e: Omit<T.Ledger, 'id' | 'created_at' | 'user_id'> & { user_id?: number | null }) { db.ledger.unshift({ id: db.ledger.length + 1, created_at: iso(now()), user_id: session.userId, ...e }); }
 
 // ---------- lookups ----------
 export const L = {
@@ -56,15 +56,18 @@ export const L = {
   product: (id: number | null) => (id ? db.products.find(p => p.id === id) ?? null : null),
   user: (id: number | null) => (id ? db.users.find(u => u.id === id) ?? null : null),
   warehouse: (id: number) => db.warehouses.find(w => w.id === id)!,
-  location: (id: number) => db.locations.find(l => l.id === id)!,
+  location: (id: number) => db.locations.find(l => l.id === id) ?? NO_LOCATION,
   model: (id: number) => db.models.find(m => m.id === id)!,
   batch: (id: number | null) => (id ? db.batches.find(b => b.id === id) ?? null : null),
-  brand: (id: number) => db.brands.find(b => b.id === id)!,
+  brand: (id: number) => db.brands.find(b => b.id === id) ?? NO_BRAND,
   category: (id: number) => db.categories.find(c => c.id === id)!,
-  slot: (id: number) => db.slots[id - 1],
-  order: (id: number) => db.orders[id - 1],
+  slot: (id: number) => db.slots.find(s => s.id === id)!,
+  order: (id: number) => db.orders.find(o => o.id === id)!,
   groupsOf: (mid: number) => db.groups.filter(g => g.machine_ids.includes(mid)),
 };
+// machines may have no location and products no brand in the database
+const NO_LOCATION: T.Location = { id: 0, name: 'No location', location_type: 'other', address: '', city: '', state: '', pincode: '', latitude: null, longitude: null, contact_name: '', contact_phone: '', contact_email: '', status: 'active' };
+const NO_BRAND: T.Brand = { id: 0, name: '—', status: 'active' };
 export const all = {
   machines: () => db.machines, warehouses: () => db.warehouses, locations: () => db.locations, groups: () => db.groups, models: () => db.models, users: () => db.users,
   products: () => db.products, brands: () => db.brands, categories: () => [...db.categories].sort((a, b) => a.sort_order - b.sort_order), roles: () => db.roles,
@@ -156,27 +159,25 @@ export async function getMachine(code: string) {
     audit: db.audit.filter(a => a.entity_id === m.machine_code).slice(0, 40), updates: db.rollouts.flatMap(r => r.updates.filter(u => u.machine_id === m.id).map(u => ({ ...u, release: db.releases.find(x => x.id === r.release_id)! }))),
   });
 }
-const pinCode = () => String(Math.floor(100000 + Math.random() * 900000));
-function newPin(mid: number) {
-  db.pairing_codes.filter(p => p.machine_id === mid && p.status === 'active').forEach(p => p.status = 'cancelled');
-  const hrs = Number(all.setting('pairing_pin_expiry_hours') ?? 24);
-  const p: T.PairingCode = { id: db.pairing_codes.length + 1, machine_id: mid, code: pinCode(), created_by: session.userId ?? 1, created_at: iso(now()), expires_at: iso(now() + hrs * HOUR), used_at: null, failed_attempts: 0, status: 'active' };
-  db.pairing_codes.push(p); return p;
-}
+
 export type MachineInput = Pick<T.Machine, 'name' | 'machine_code' | 'serial_number' | 'model_id' | 'warehouse_id' | 'location_id' | 'working_start_time' | 'working_end_time' | 'refill_window_start' | 'refill_window_end'> & { installed_at: string | null; group_ids: number[]; capacities?: Record<number, number>; usable?: Record<number, boolean> };
 export const codeTaken = (code: string, exceptId?: number) => db.machines.some(m => m.machine_code.toLowerCase() === code.toLowerCase() && m.id !== exceptId);
 export const serialTaken = (s: string, exceptId?: number) => db.machines.some(m => m.serial_number.toLowerCase() === s.toLowerCase() && m.id !== exceptId);
 export const suggestCode = () => `VM-${String(Math.max(0, ...db.machines.map(m => +m.machine_code.slice(3) || 0)) + 1).padStart(4, '0')}`;
 export async function createMachine(i: MachineInput) {
-  const model = L.model(i.model_id), id = db.machines.length + 1;
-  const m: T.Machine = { id, machine_code: i.machine_code, name: i.name, serial_number: i.serial_number, model_id: i.model_id, warehouse_id: i.warehouse_id, location_id: i.location_id, status: 'new', connectivity: 'offline', last_seen_at: null, installed_at: i.installed_at, working_start_time: i.working_start_time, working_end_time: i.working_end_time, refill_window_start: i.refill_window_start, refill_window_end: i.refill_window_end, app_version: '—', config_version: 1, current_temperature_c: null, temperature_read_at: null, target_temperature_c: model.kind === 'snack' ? null : 6, kiosk_mode_state: 'locked', service_mode_active: false, created_at: iso(now()) };
-  db.machines.push(m);
-  for (const ls of model.layout) db.slots.push({ id: db.slots.length + 1, machine_id: id, tray_no: ls.tray_no, slot_no: ls.slot_no, slot_code: String(ls.tray_no * 10 + ((ls.slot_no - 1) % 8) + 1), slot_type: ls.slot_type, product_id: null, capacity: i.capacities?.[ls.slot_no] ?? ls.default_capacity, quantity_on_hand: 0, selling_price_paise: 0, is_visible: i.usable?.[ls.slot_no] ?? ls.is_usable, is_enabled: i.usable?.[ls.slot_no] ?? ls.is_usable, status: 'ok', consecutive_failures: 0, stock_verified: true, version: 1, batches: [] });
-  for (const g of db.groups) if (i.group_ids.includes(g.id)) g.machine_ids.push(id);
-  const u = me(); if (u && !u.scope.all) u.machine_ids.push(id);
-  const pin = newPin(id);
-  audit('machine.created', 'machine', m.machine_code, null, { name: m.name, model: model.name });
-  bump(); return wait({ machine: m, pin });
+  const m = await send('POST', '/machines', body({ machine_code: i.machine_code, model_id: i.model_id, warehouse_id: i.warehouse_id, name: i.name, serial_number: i.serial_number, location_id: i.location_id || '', installed_at: i.installed_at ?? '', working_start_time: i.working_start_time, working_end_time: i.working_end_time, refill_window_start: i.refill_window_start, refill_window_end: i.refill_window_end }, false));
+  for (const g of db.groups.filter(x => i.group_ids.includes(x.id))) await send('PUT', `/machine-groups/${g.id}/machines`, { machine_ids: [...g.machine_ids, m.id] });
+  if (i.capacities || i.usable) {   // the form's per-slot capacity / switched-off positions, applied to the slots made from the model
+    for (const s of (await send('GET', `/machines/${m.id}/slots`)).data) {
+      const cap = i.capacities?.[s.slot_no], off = i.usable?.[s.slot_no] === false, p: Record<string, unknown> = {};
+      if (cap != null && cap !== s.capacity) p.capacity = cap; if (off) { p.is_enabled = false; p.is_visible = false; }
+      if (Object.keys(p).length) await send('PATCH', `/machines/${m.id}/slots/${s.id}`, p);
+    }
+  }
+  const pin = can('machines.pairing') ? await send('POST', `/machines/${m.id}/pairing-code`) : null;
+  if (pin) pinCache.set(m.id, { code: pin.pin, expires_at: pin.expires_at });
+  await reload('machines', 'groups', 'warehouses', 'locations', 'models');
+  return { machine: L.machine(m.id), pin: db.pairing_codes.find(p => p.machine_id === m.id) ?? null };
 }
 export async function createMachines(n: number, base: Omit<MachineInput, 'name' | 'machine_code' | 'serial_number'>) {
   const out: T.Machine[] = [];
@@ -184,54 +185,35 @@ export async function createMachines(n: number, base: Omit<MachineInput, 'name' 
   return out;
 }
 export async function updateMachine(id: number, patch: Partial<T.Machine>, groupIds?: number[]) {
-  const m = L.machine(id), old: Record<string, unknown> = {}; for (const k of Object.keys(patch)) old[k] = (m as unknown as Record<string, unknown>)[k];
-  Object.assign(m, patch);
-  if (groupIds) for (const g of db.groups) { g.machine_ids = g.machine_ids.filter(x => x !== id); if (groupIds.includes(g.id)) g.machine_ids.push(id); }
-  audit('machine.updated', 'machine', m.machine_code, old, patch as Record<string, unknown>); bump(); return wait(m);
+  const keys = ['name', 'machine_code', 'serial_number', 'warehouse_id', 'location_id', 'installed_at', 'working_start_time', 'working_end_time', 'refill_window_start', 'refill_window_end'] as const;
+  const p = body(Object.fromEntries(keys.filter(k => k in patch).map(k => [k, patch[k] ?? ''])), true);
+  if (Object.keys(p).length) await send('PATCH', `/machines/${id}`, p);
+  if (groupIds) for (const g of db.groups) { const has = g.machine_ids.includes(id), want = groupIds.includes(g.id); if (has !== want) await send('PUT', `/machine-groups/${g.id}/machines`, { machine_ids: want ? [...g.machine_ids, id] : g.machine_ids.filter(x => x !== id) }); }
+  await reload('machines', 'groups'); return L.machine(id);
 }
 export async function setMachineStatus(ids: number[], status: T.MachineStatus, reason: string) {
-  for (const id of ids) { const m = L.machine(id); const old = m.status; m.status = status; db.status_history.push({ id: db.status_history.length + 1, machine_id: id, status: status === 'active' ? 'online' : status === 'maintenance' ? 'maintenance' : 'out_of_service', reason, started_at: iso(now()), ended_at: null }); audit(status === 'active' ? 'machine.activated' : 'machine.suspended', 'machine', m.machine_code, { status: old }, { status }, reason); }
-  bump(); return wait(ids.length);
+  for (const id of ids) await send('POST', `/machines/${id}/status`, body({ status, reason }, false));
+  await reload('machines'); return ids.length;
 }
-export async function generatePin(mid: number) { const p = newPin(mid); audit('pairing.generated', 'machine', L.machine(mid).machine_code); bump(); return wait(p); }
-/** Simulated: what the screen app would do when the technician types the PIN (WF §2 steps 4–7). */
-export async function simulatePairing(mid: number, code: string): Promise<{ ok: boolean; message: string }> {
-  const p = [...db.pairing_codes].reverse().find(x => x.machine_id === mid && x.status === 'active');
-  await wait(null, 700);
-  if (!p) return { ok: false, message: 'No active PIN — generate a new one.' };
-  if (Date.parse(p.expires_at) < now()) { p.status = 'expired'; bump(); return { ok: false, message: 'PIN expired — generate a new one.' }; }
-  if (p.code !== code) { p.failed_attempts++; if (p.failed_attempts >= 5) p.status = 'cancelled'; bump(); return { ok: false, message: p.status === 'cancelled' ? 'Too many wrong tries — PIN locked. Generate a new one.' : `Wrong PIN (${5 - p.failed_attempts} tries left).` }; }
-  const m = L.machine(mid);
-  db.devices.filter(d => d.machine_id === mid && d.status === 'active').forEach(d => { d.status = 'revoked'; d.revoked_at = iso(now()); });
-  const d: T.Device = { id: db.devices.length + 1, machine_id: mid, device_uid: `dev-${rid(10).toLowerCase()}`, device_model: 'Lenovo Tab M10', os_version: 'Android 14', status: 'active', paired_at: iso(now()), revoked_at: null, last_seen_at: iso(now()) };
-  db.devices.push(d); p.status = 'used'; p.used_at = iso(now());
-  Object.assign(m, { connectivity: 'online', last_seen_at: iso(now()), app_version: '2.3.1', status: m.status === 'new' ? 'active' : m.status, installed_at: m.installed_at ?? iso(now()).slice(0, 10) });
-  db.config_versions.push({ id: db.config_versions.length + 1, machine_id: mid, version_no: m.config_version, changed_by: session.userId ?? 1, change_note: 'Initial setup downloaded', created_at: iso(now()), acknowledged_at: iso(now() + 3000), slot_count: db.slots.filter(s => s.machine_id === mid).length });
-  db.status_history.push({ id: db.status_history.length + 1, machine_id: mid, status: 'online', reason: 'Device paired', started_at: iso(now()), ended_at: null });
-  audit('device.paired', 'machine', m.machine_code, null, { device: d.device_uid }); bump();
-  return { ok: true, message: `${m.machine_code} paired and online.` };
+/** Part 2: the backend makes an 8-digit PIN, shown once (kept in memory for this browser tab only). */
+export async function generatePin(mid: number) {
+  const pin = await send('POST', `/machines/${mid}/pairing-code`); pinCache.set(mid, { code: pin.pin, expires_at: pin.expires_at });
+  await reload('machines'); return db.pairing_codes.find(p => p.machine_id === mid)!;
 }
-export async function revokeDevice(mid: number) { db.devices.filter(d => d.machine_id === mid && d.status === 'active').forEach(d => { d.status = 'revoked'; d.revoked_at = iso(now()); }); const m = L.machine(mid); m.connectivity = 'offline'; audit('device.revoked', 'machine', m.machine_code); const p = newPin(mid); bump(); return wait(p); }
-
+/** Pairing is done by the machine's tablet (POST /machine/pair); the dashboard can't simulate it against the live API. */
+export async function simulatePairing(_mid: number, _code: string): Promise<{ ok: boolean; message: string }> {
+  return { ok: false, message: "Type this PIN on the machine's tablet. The dashboard shows it as paired once the tablet has used it." };
+}
+export async function revokeDevice(mid: number) { await send('POST', `/machines/${mid}/device/revoke`); await reload('machines'); return null; }
 const CMD_LABEL: Record<T.CommandType, string> = { sync_config: 'Sync config', maintenance_on: 'Maintenance mode', set_temperature: 'Set temperature', restart_app: 'Restart app', upload_logs: 'Upload logs', motor_home: 'Motor home', test_dispense: 'Test dispense' };
 export const commandLabel = (t: T.CommandType) => CMD_LABEL[t];
 /** Simulated command lifecycle (D7): pending → delivered → done/failed. */
+/** Part 5: queued on the server; the machine collects it once it connects (until then it stays "pending"). */
 export async function issueCommand(mid: number, type: T.CommandType, payload: Record<string, unknown> = {}) {
-  const m = L.machine(mid);
-  const c: T.Command = { id: rid(16).toLowerCase(), machine_id: mid, command_type: type, payload, status: 'pending', issued_by: session.userId ?? 1, issued_at: iso(now()), delivered_at: null, completed_at: null, result: null };
-  db.commands.unshift(c); audit('command.issued', 'machine', m.machine_code, null, { command: type, ...payload }); bump();
-  const offline = m.connectivity === 'offline';
-  setTimeout(() => { if (offline) { c.status = 'expired'; c.result = 'Machine offline — not delivered'; bump(); return; } c.status = 'delivered'; c.delivered_at = iso(now()); bump(); }, 900);
-  if (!offline) setTimeout(() => {
-    const fail = type === 'test_dispense' && Math.random() < 0.15;
-    c.status = fail ? 'failed' : 'done'; c.completed_at = iso(now()); c.result = fail ? 'Motor did not reach home' : 'OK';
-    if (!fail && type === 'set_temperature') { m.target_temperature_c = payload.target_c as number; m.target_temperature_set_by = session.userId; }
-    if (!fail && type === 'maintenance_on') m.status = 'maintenance';
-    if (!fail && type === 'sync_config') { const v = db.config_versions.filter(x => x.machine_id === mid).sort((a, b) => b.version_no - a.version_no)[0]; if (v) v.acknowledged_at = iso(now()); }
-    if (!fail && type === 'test_dispense') { const s = L.slot(payload.slot_id as number); if (s && s.quantity_on_hand > 0) { s.quantity_on_hand--; if (s.batches[0]) s.batches[0].quantity = Math.max(0, s.batches[0].quantity - 1); ledger({ movement_type: 'TEST_DISPENSE', product_id: s.product_id!, batch_id: s.batches[0]?.batch_id ?? null, quantity: 1, from: { kind: 'slot', id: s.id }, to: null, balance_after: s.quantity_on_hand, reference_type: 'command', reference_id: c.id, machine_id: mid }); } }
-    bump();
-  }, 2200);
-  return wait(c, 200);
+  if (type === 'sync_config') { await send('POST', `/machines/${mid}/config/publish`, {}); await reload('machines'); return db.commands.find(c => c.machine_id === mid)!; }
+  const p = type === 'set_temperature' ? { temperature_c: payload.target_c ?? payload.temperature_c } : type === 'test_dispense' ? { machine_slot_id: payload.slot_id ?? payload.machine_slot_id } : undefined;
+  const c = await send('POST', `/machines/${mid}/commands`, p ? { command_type: type, payload: p } : { command_type: type });
+  await reload('machines'); return db.commands.find(x => x.id === String(c.id)) ?? db.commands.find(x => x.machine_id === mid)!;
 }
 export async function issueServiceCode(mid: number, purpose: T.ServiceCode['purpose'], userId: number | null) {
   const mins = Number(all.setting('service_code_expiry_minutes') ?? 120);
@@ -247,21 +229,19 @@ export function validateSlot(d: SlotDraft): string | null {
   if (d.product_id) { const p = L.product(d.product_id)!; if (d.selling_price_paise <= 0) return 'Enter a selling price.'; if (d.selling_price_paise > p.mrp_paise) return `Price can't be above MRP (${inr(p.mrp_paise)}).`; }
   return null;
 }
+/** PATCH each changed slot, then publish (Part 5): the machine downloads the new snapshot when it connects. */
 export async function saveSlots(mid: number, drafts: Record<number, SlotDraft>, note: string) {
-  const m = L.machine(mid);
   for (const [sid, d] of Object.entries(drafts)) {
-    const s = L.slot(+sid), old = { product_id: s.product_id, price: s.selling_price_paise, capacity: s.capacity };
-    if (d.selling_price_paise !== s.selling_price_paise && d.product_id) db.price_history.push({ id: db.price_history.length + 1, product_id: d.product_id, machine_slot_id: s.id, mrp_paise: L.product(d.product_id)!.mrp_paise, selling_price_paise: d.selling_price_paise, effective_from: iso(now()), changed_by: session.userId ?? 1, reason: note || 'Slot price change' });
-    if (d.product_id !== s.product_id && s.quantity_on_hand > 0) { ledger({ movement_type: 'REMOVED_FROM_MACHINE', product_id: s.product_id!, batch_id: s.batches[0]?.batch_id ?? null, quantity: s.quantity_on_hand, from: { kind: 'slot', id: s.id }, to: { kind: 'warehouse', id: m.warehouse_id }, balance_after: 0, reference_type: 'planogram', reference_id: m.machine_code, machine_id: mid }); s.quantity_on_hand = 0; s.batches = []; }
-    Object.assign(s, d, { version: s.version + 1, quantity_on_hand: Math.min(s.quantity_on_hand, d.capacity) });
-    audit('slot.updated', 'machine_slot', `${m.machine_code}/${s.slot_code}`, old, { product_id: d.product_id, price: d.selling_price_paise, capacity: d.capacity });
+    const s = L.slot(+sid), p: Record<string, unknown> = {};
+    if (d.product_id !== s.product_id) p.product_id = d.product_id;
+    if (d.product_id && d.selling_price_paise !== s.selling_price_paise) p.selling_price_paise = d.selling_price_paise;
+    if (d.capacity !== s.capacity) p.capacity = d.capacity;
+    if (d.is_visible !== s.is_visible) p.is_visible = d.is_visible;
+    if (d.is_enabled !== s.is_enabled) p.is_enabled = d.is_enabled;
+    if (Object.keys(p).length) await send('PATCH', `/machines/${mid}/slots/${s.id}`, p);
   }
-  m.config_version++;
-  db.config_versions.push({ id: db.config_versions.length + 1, machine_id: mid, version_no: m.config_version, changed_by: session.userId ?? 1, change_note: note || 'Planogram updated', created_at: iso(now()), acknowledged_at: null, slot_count: db.slots.filter(s => s.machine_id === mid).length });
-  audit('config.published', 'machine', m.machine_code, null, { version: m.config_version });
-  bump();
-  await issueCommand(mid, 'sync_config', { version: m.config_version });
-  return m.config_version;
+  const r = await send('POST', `/machines/${mid}/config/publish`, note ? { note } : {});
+  await reload('machines'); return r.version as number;
 }
 export async function copyPlanogram(fromMid: number, toMid: number) {
   const src = db.slots.filter(s => s.machine_id === fromMid), dst = db.slots.filter(s => s.machine_id === toMid);
@@ -269,8 +249,8 @@ export async function copyPlanogram(fromMid: number, toMid: number) {
   dst.forEach((s, i) => { const f = src[i]; if (f) drafts[s.id] = { product_id: f.product_id, capacity: f.capacity, selling_price_paise: f.selling_price_paise, is_visible: f.is_visible, is_enabled: f.is_enabled }; });
   return wait(drafts);
 }
-export async function resetSlotFailures(sid: number) { const s = L.slot(sid); s.consecutive_failures = 0; s.status = 'ok'; db.alerts.filter(a => a.slot_id === sid && a.status !== 'resolved').forEach(a => { a.status = 'resolved'; a.resolved_at = iso(now()); a.resolved_by = session.userId; a.resolution_note = 'Slot failures reset'; }); audit('slot.failures_reset', 'machine_slot', `${L.machine(s.machine_id).machine_code}/${s.slot_code}`); bump(); return wait(s); }
-export async function markVerified(sid: number) { const s = L.slot(sid); s.stock_verified = true; audit('slot.stock_verified', 'machine_slot', `${L.machine(s.machine_id).machine_code}/${s.slot_code}`); bump(); return wait(s); }
+export async function resetSlotFailures(sid: number) { const s = L.slot(sid); await send('POST', `/machines/${s.machine_id}/slots/${sid}/reset`); await reload('machines'); return L.slot(sid); }
+export async function markVerified(sid: number) { return L.slot(sid); }   // the API has no per-slot stock check; slots load as verified
 export const sellable = (s: T.Slot): { ok: boolean; reason: string } => {
   const p = L.product(s.product_id);
   if (!p) return { ok: false, reason: 'No product assigned' };
@@ -282,24 +262,28 @@ export const sellable = (s: T.Slot): { ok: boolean; reason: string } => {
   return { ok: true, reason: 'Shown on screen' };
 };
 /** Live inventory load from a stock location (G-06: recorded as a dashboard refill; reductions go to adjustment requests). */
+/** Load a machine straight from the dashboard (G-06): increases run as an urgent refill task issued from the warehouse
+ *  to the signed-in user and completed at once; decreases become adjustment requests. */
 export async function liveInventoryUpdate(mid: number, target: Record<number, number>, source: { kind: 'warehouse' | 'user'; id: number }) {
-  const m = L.machine(mid); const items: T.RefillItem[] = []; const reductions: number[] = [];
+  if (source.kind !== 'warehouse') throw new Error("Stock held by a refiller is loaded through that refiller's task. Choose a warehouse here.");
+  const up: { machine_slot_id: number; quantity: number }[] = []; let adjustments = 0;
   for (const [sid, q] of Object.entries(target)) {
-    const s = L.slot(+sid); const diff = q - s.quantity_on_hand; if (!diff || !s.product_id) continue;
-    if (diff < 0) { reductions.push(s.id); db.adjustments.unshift({ id: db.adjustments.length + 1, adjustment_no: `ADJ-${nextSeq('adjustment')}`, warehouse_id: null, machine_slot_id: s.id, product_id: s.product_id, batch_id: s.batches[0]?.batch_id ?? null, qty_change: diff, reason: 'count_mismatch', note: 'From live inventory', status: 'pending', requested_by: session.userId ?? 1, approved_by: null, created_at: iso(now()), approved_at: null }); continue; }
-    const batch = db.batches.filter(b => b.product_id === s.product_id).sort((a, b) => a.expiry_date.localeCompare(b.expiry_date))[0];
-    const pool = source.kind === 'warehouse' ? db.warehouse_inventory.find(w => w.warehouse_id === source.id && w.product_id === s.product_id && w.qty_on_hand >= diff) : db.refiller_inventory.find(r => r.user_id === source.id && r.product_id === s.product_id && r.qty_on_hand >= diff);
-    if (!pool) throw new Error(`Not enough ${L.product(s.product_id)!.name} at the selected stock location.`);
-    pool.qty_on_hand -= diff; s.quantity_on_hand = q; const sb = s.batches.find(b => b.batch_id === pool.batch_id); if (sb) sb.quantity += diff; else s.batches.push({ batch_id: pool.batch_id ?? batch.id, quantity: diff });
-    items.push({ id: Date.now() + s.id, machine_slot_id: s.id, product_id: s.product_id, batch_id: pool.batch_id, planned_qty: diff, issued_qty: diff, loaded_qty: diff, returned_qty: 0, damaged_qty: 0, missing_qty: 0 });
-    ledger({ movement_type: 'REFILL', product_id: s.product_id, batch_id: pool.batch_id, quantity: diff, from: source, to: { kind: 'slot', id: s.id }, balance_after: q, reference_type: 'live_inventory', reference_id: m.machine_code, machine_id: mid });
+    const s = L.slot(+sid), diff = q - s.quantity_on_hand; if (!diff || !s.product_id) continue;
+    if (diff > 0) { up.push({ machine_slot_id: s.id, quantity: diff }); continue; }
+    const b = db.batches.filter(x => x.product_id === s.product_id).sort((a, c) => a.expiry_date.localeCompare(c.expiry_date))[0];
+    await send('POST', '/stock-adjustments', { machine_slot_id: s.id, product_id: s.product_id, batch_id: b?.id, qty_change: diff, reason: 'count_mismatch' }); adjustments++;
   }
-  if (items.length) db.refill_tasks.unshift({ id: db.refill_tasks.length + 1, task_no: `RT-${nextSeq('refill')}`, machine_id: mid, warehouse_id: m.warehouse_id, assigned_to: session.userId ?? 1, created_by: session.userId ?? 1, type: 'urgent', source: 'dashboard', status: 'completed', scheduled_for: iso(now()), started_at: iso(now()), completed_at: iso(now()), cancelled_reason: null, created_at: iso(now()), items });
-  audit('inventory.updated', 'machine', m.machine_code, null, { loaded: items.length, adjustments: reductions.length }); bump();
-  return wait({ loaded: items.reduce((a, i) => a + i.loaded_qty, 0), adjustments: reductions.length });
+  let loaded = 0;
+  if (up.length) {
+    const t = await send('POST', '/refill-tasks', { machine_id: mid, assigned_to: session.userId, warehouse_id: source.id, type: 'urgent', items: up });
+    if (t.shortfall?.length) { await send('POST', `/refill-tasks/${t.id}/cancel`, { reason: 'Not enough stock in the warehouse' }); throw new Error(`Not enough stock in the warehouse for slot ${t.shortfall.map((x: { slot_code: string }) => x.slot_code).join(', ')}.`); }
+    await send('POST', `/refill-tasks/${t.id}/issue`); await send('POST', `/refill-tasks/${t.id}/start`);
+    const full = await send('GET', `/refill-tasks/${t.id}`);
+    await send('PUT', `/refill-tasks/${t.id}/items`, { items: full.items.map((i: { id: number; issued_qty: number }) => ({ id: i.id, loaded_qty: i.issued_qty, returned_qty: 0, damaged_qty: 0, missing_qty: 0 })) });
+    await send('POST', `/refill-tasks/${t.id}/complete`); loaded = full.items.reduce((a: number, i: { issued_qty: number }) => a + i.issued_qty, 0);
+  }
+  await reload('machines', 'stock', 'refills'); return { loaded, adjustments };
 }
-
-
 // ---------- machine activities (P06): audit + status changes + commands, newest first ----------
 export interface Activity { id: string; at: string; machine_id: number; title: string; description: string; actor: string; platform: 'dashboard' | 'machine app'; type: 'change' | 'status' | 'command' | 'error' }
 export async function listMachineActivity() {
@@ -313,152 +297,135 @@ export async function listMachineActivity() {
 
 // ---------- groups, locations, models ----------
 export async function saveGroup(g: Partial<T.MachineGroup> & { name: string; description: string; machine_ids: number[] }) {
-  if (g.id) Object.assign(db.groups.find(x => x.id === g.id)!, g); else db.groups.push({ id: db.groups.length + 1, created_at: iso(now()), ...g } as T.MachineGroup);
-  audit(g.id ? 'group.updated' : 'group.created', 'machine_group', g.name); bump(); return wait(true);
+  const r = g.id ? await send('PATCH', `/machine-groups/${g.id}`, body({ name: g.name, description: g.description }, true)) : await send('POST', '/machine-groups', body({ name: g.name, description: g.description }, false));
+  await send('PUT', `/machine-groups/${r.id ?? g.id}/machines`, { machine_ids: g.machine_ids });
+  await reload('groups'); return true;
 }
-export async function saveLocation(l: Omit<T.Location, 'id'> & { id?: number }) { if (l.id) Object.assign(db.locations.find(x => x.id === l.id)!, l); else db.locations.push({ ...l, id: db.locations.length + 1 }); audit(l.id ? 'location.updated' : 'location.created', 'location', l.name); bump(); return wait(true); }
-export async function saveModel(mo: Omit<T.MachineModel, 'id'> & { id?: number }) { if (mo.id) Object.assign(db.models.find(x => x.id === mo.id)!, mo); else db.models.push({ ...mo, id: db.models.length + 1 }); audit(mo.id ? 'model.updated' : 'model.created', 'machine_model', mo.name); bump(); return wait(true); }
-
+export async function saveLocation(l: Omit<T.Location, 'id'> & { id?: number }) {
+  const { id, ...f } = l; const b = body({ ...f, latitude: f.latitude ?? '', longitude: f.longitude ?? '' }, !!id);
+  if (id) await send('PATCH', `/locations/${id}`, b); else { delete b.status; await send('POST', '/locations', b); }
+  await reload('locations'); return true;
+}
+export async function saveModel(mo: Omit<T.MachineModel, 'id'> & { id?: number }) {
+  const { id, layout, kind: _k, ...f } = mo; const b = body(f, !!id);
+  let mid = id; if (id) await send('PATCH', `/machine-models/${id}`, b); else { delete b.status; mid = (await send('POST', '/machine-models', b)).id; }
+  const cur = id ? db.models.find(x => x.id === id)?.layout : null;
+  if (JSON.stringify(cur) !== JSON.stringify(layout)) await send('PUT', `/machine-models/${mid}/layout`, { slots: layout });
+  await reload('models'); return true;
+}
 // ---------- refills ----------
-export async function listRefills() { const ids = scopeIds(); const u = me(); return wait(db.refill_tasks.filter(t => ids.has(t.machine_id) && (u?.role !== 'refiller' || t.assigned_to === u.id))); }
+export async function listRefills() { const ids = scopeIds(); const u = me(); return db.refill_tasks.filter(t => ids.has(t.machine_id) && (u?.role !== 'refiller' || t.assigned_to === u.id)); }
 export function suggestRefill(mid: number) { return db.slots.filter(s => s.machine_id === mid && s.product_id && s.status === 'ok' && s.quantity_on_hand < s.capacity * 0.6).map(s => ({ slot: s, qty: s.capacity - s.quantity_on_hand })); }
 export async function createRefill(i: { machine_id: number; assigned_to: number; type: T.RefillTask['type']; scheduled_for: string; items: { slot_id: number; qty: number }[] }) {
-  const m = L.machine(i.machine_id);
-  const t: T.RefillTask = { id: db.refill_tasks.length + 1, task_no: `RT-${nextSeq('refill')}`, machine_id: m.id, warehouse_id: m.warehouse_id, assigned_to: i.assigned_to, created_by: session.userId ?? 1, type: i.type, source: 'dashboard', status: 'planned', scheduled_for: i.scheduled_for, started_at: null, completed_at: null, cancelled_reason: null, created_at: iso(now()), items: i.items.map((x, k) => { const s = L.slot(x.slot_id); const b = db.batches.filter(bb => bb.product_id === s.product_id).sort((a, c) => a.expiry_date.localeCompare(c.expiry_date))[0]; return { id: now() + k, machine_slot_id: s.id, product_id: s.product_id!, batch_id: b?.id ?? null, planned_qty: x.qty, issued_qty: 0, loaded_qty: 0, returned_qty: 0, damaged_qty: 0, missing_qty: 0 }; }) };
-  db.refill_tasks.unshift(t); audit('refill.created', 'refill_task', t.task_no, null, { machine: m.machine_code, items: t.items.length }); bump(); return wait(t);
+  const t = await send('POST', '/refill-tasks', body({ machine_id: i.machine_id, assigned_to: i.assigned_to || '', type: i.type, scheduled_for: i.scheduled_for, items: i.items.length ? i.items.map(x => ({ machine_slot_id: x.slot_id, quantity: x.qty })) : undefined }, false));
+  await reload('refills');
+  const task = db.refill_tasks.find(x => x.id === t.id)!;
+  if (t.shortfall?.length) throw Object.assign(new Error(`${task.task_no} created, but the warehouse is short for slot ${t.shortfall.map((x: { slot_code: string; short_by: number }) => `${x.slot_code} (−${x.short_by})`).join(', ')}.`), { task });
+  return task;
 }
 const balanced = (it: T.RefillItem) => it.issued_qty === it.loaded_qty + it.returned_qty + it.damaged_qty + it.missing_qty;
 export const refillBalanced = (t: T.RefillTask) => t.items.every(balanced);
-export async function issueRefill(id: number, issued: Record<number, number>) {
-  const t = db.refill_tasks.find(x => x.id === id)!;
-  for (const it of t.items) {
-    const q = issued[it.id] ?? it.planned_qty; it.issued_qty = q; if (!q) continue;
-    const inv = db.warehouse_inventory.filter(w => w.warehouse_id === t.warehouse_id && w.product_id === it.product_id && w.qty_on_hand > 0).sort((a, b) => (L.batch(a.batch_id)?.expiry_date ?? '').localeCompare(L.batch(b.batch_id)?.expiry_date ?? ''))[0];
-    if (inv) { inv.qty_on_hand = Math.max(0, inv.qty_on_hand - q); it.batch_id = inv.batch_id; }
-    const ri = db.refiller_inventory.find(r => r.user_id === t.assigned_to && r.product_id === it.product_id && r.batch_id === it.batch_id);
-    if (ri) ri.qty_on_hand += q; else db.refiller_inventory.push({ id: db.refiller_inventory.length + 1, user_id: t.assigned_to, product_id: it.product_id, batch_id: it.batch_id ?? 0, qty_on_hand: q, updated_at: iso(now()) });
-    ledger({ movement_type: 'ISSUE', product_id: it.product_id, batch_id: it.batch_id, quantity: q, from: { kind: 'warehouse', id: t.warehouse_id }, to: { kind: 'user', id: t.assigned_to }, balance_after: inv?.qty_on_hand ?? null, reference_type: 'refill_task', reference_id: t.task_no, machine_id: t.machine_id });
-  }
-  t.status = 'issued'; audit('refill.issued', 'refill_task', t.task_no); bump(); return wait(t);
+/** Issues the planned quantities (the API has no per-item override). */
+export async function issueRefill(id: number, _issued: Record<number, number>) { await send('POST', `/refill-tasks/${id}/issue`); await reload('refills', 'stock'); return db.refill_tasks.find(x => x.id === id)!; }
+export async function startRefill(id: number) { await send('POST', `/refill-tasks/${id}/start`); await reload('refills'); return db.refill_tasks.find(x => x.id === id)!; }
+export async function recordLoading(id: number, rows: Record<number, Pick<T.RefillItem, 'loaded_qty' | 'returned_qty' | 'damaged_qty' | 'missing_qty'>>) {
+  await send('PUT', `/refill-tasks/${id}/items`, { items: Object.entries(rows).map(([iid, r]) => ({ id: +iid, ...r })) });
+  await reload('refills'); return db.refill_tasks.find(x => x.id === id)!;
 }
-export async function startRefill(id: number) { const t = db.refill_tasks.find(x => x.id === id)!; t.status = 'in_progress'; t.started_at = iso(now()); audit('refill.started', 'refill_task', t.task_no); bump(); return wait(t); }
-export async function recordLoading(id: number, rows: Record<number, Pick<T.RefillItem, 'loaded_qty' | 'returned_qty' | 'damaged_qty' | 'missing_qty'>>) { const t = db.refill_tasks.find(x => x.id === id)!; for (const it of t.items) if (rows[it.id]) Object.assign(it, rows[it.id]); bump(); return wait(t); }
-export async function completeRefill(id: number) {
-  const t = db.refill_tasks.find(x => x.id === id)!;
-  if (!refillBalanced(t)) throw new Error('Issued must equal loaded + returned + damaged + missing for every item.');
-  for (const it of t.items) {
-    const s = L.slot(it.machine_slot_id), add = Math.min(it.loaded_qty, s.capacity - s.quantity_on_hand);
-    s.quantity_on_hand += add; const sb = s.batches.find(b => b.batch_id === it.batch_id); if (sb) sb.quantity += add; else if (it.batch_id) s.batches.push({ batch_id: it.batch_id, quantity: add });
-    if (!s.stock_verified) s.stock_verified = true;
-    const ri = db.refiller_inventory.find(r => r.user_id === t.assigned_to && r.product_id === it.product_id && r.batch_id === it.batch_id); if (ri) ri.qty_on_hand = Math.max(0, ri.qty_on_hand - it.issued_qty);
-    ledger({ movement_type: 'REFILL', product_id: it.product_id, batch_id: it.batch_id, quantity: it.loaded_qty, from: { kind: 'user', id: t.assigned_to }, to: { kind: 'slot', id: s.id }, balance_after: s.quantity_on_hand, reference_type: 'refill_task', reference_id: t.task_no, machine_id: t.machine_id });
-    if (it.returned_qty) { const w = db.warehouse_inventory.find(x => x.warehouse_id === t.warehouse_id && x.product_id === it.product_id && x.batch_id === it.batch_id); if (w) w.qty_on_hand += it.returned_qty; ledger({ movement_type: 'RETURN', product_id: it.product_id, batch_id: it.batch_id, quantity: it.returned_qty, from: { kind: 'user', id: t.assigned_to }, to: { kind: 'warehouse', id: t.warehouse_id }, balance_after: w?.qty_on_hand ?? null, reference_type: 'refill_task', reference_id: t.task_no, machine_id: t.machine_id }); }
-    if (it.damaged_qty) ledger({ movement_type: 'DAMAGE', product_id: it.product_id, batch_id: it.batch_id, quantity: it.damaged_qty, from: { kind: 'user', id: t.assigned_to }, to: null, balance_after: null, reference_type: 'refill_task', reference_id: t.task_no, machine_id: t.machine_id });
-    if (it.missing_qty) ledger({ movement_type: 'MISSING', product_id: it.product_id, batch_id: it.batch_id, quantity: it.missing_qty, from: { kind: 'user', id: t.assigned_to }, to: null, balance_after: null, reference_type: 'refill_task', reference_id: t.task_no, machine_id: t.machine_id });
-  }
-  t.status = 'completed'; t.completed_at = iso(now());
-  db.alerts.filter(a => a.alert_type === 'low_stock' && a.machine_id === t.machine_id && a.status !== 'resolved').forEach(a => { a.status = 'resolved'; a.resolved_at = iso(now()); a.resolution_note = `Refilled (${t.task_no})`; });
-  audit('refill.completed', 'refill_task', t.task_no); bump(); return wait(t);
-}
-export async function cancelRefill(id: number, reason: string) { const t = db.refill_tasks.find(x => x.id === id)!; t.status = 'cancelled'; t.cancelled_reason = reason; audit('refill.cancelled', 'refill_task', t.task_no, null, null, reason); bump(); return wait(t); }
-
+export async function completeRefill(id: number) { await send('POST', `/refill-tasks/${id}/complete`); await reload('refills', 'stock', 'machines'); return db.refill_tasks.find(x => x.id === id)!; }
+export async function cancelRefill(id: number, reason: string) { await send('POST', `/refill-tasks/${id}/cancel`, { reason }); await reload('refills', 'stock'); return db.refill_tasks.find(x => x.id === id)!; }
 // ---------- products & catalogue ----------
 export function productStock(pid: number) { const wh = whScope(); return { warehouse: db.warehouse_inventory.filter(w => w.product_id === pid && wh.includes(w.warehouse_id)).reduce((a, w) => a + w.qty_on_hand, 0), machines: db.slots.filter(s => s.product_id === pid).reduce((a, s) => a + s.quantity_on_hand, 0), refillers: db.refiller_inventory.filter(r => r.product_id === pid).reduce((a, r) => a + r.qty_on_hand, 0) }; }
-export async function listProducts() { return wait(db.products.map(p => ({ ...p, brand: L.brand(p.brand_id).name, category: L.category(p.category_id).name, stock: productStock(p.id) }))); }
-export async function getProduct(id: number) { const p = L.product(id); return wait(p ? { p: { ...p, images: p.images.map(i => ({ ...i })) }, history: db.price_history.filter(h => h.product_id === id && !h.machine_slot_id).reverse(), stock: productStock(id), slots: db.slots.filter(s => s.product_id === id).length } : null); }
+export async function listProducts() { return db.products.map(p => ({ ...p, brand: L.brand(p.brand_id).name, category: L.category(p.category_id)?.name ?? '—', stock: productStock(p.id) })); }
+export async function getProduct(id: number) {
+  if (!L.product(id)) return null;
+  const full = await send('GET', `/products/${id}`); const i = db.products.findIndex(p => p.id === id);
+  if (i >= 0) db.products[i] = { ...db.products[i], images: (full.images ?? []).filter((x: { status: string }) => x.status !== 'deleted').map((x: { id: number; url: string; thumb_url: string; is_primary: boolean; status: 'active' | 'inactive'; created_at: string }) => ({ id: x.id, url: x.url, thumb_url: x.thumb_url, is_primary: x.is_primary, status: x.status, uploaded_at: x.created_at })) };
+  const p = L.product(id)!;
+  return { p: { ...p, images: p.images.map(x => ({ ...x })) }, history: [] as T.PriceHistory[], stock: productStock(id), slots: db.slots.filter(s => s.product_id === id).length };
+}
 export const skuTaken = (sku: string, exceptId?: number) => db.products.some(p => p.sku.toLowerCase() === sku.toLowerCase() && p.id !== exceptId);
-export async function saveProduct(p: Omit<T.Product, 'id' | 'created_at' | 'updated_at'> & { id?: number }, reason = '') {
-  if (p.id) {
-    const cur = L.product(p.id)!;
-    if (cur.mrp_paise !== p.mrp_paise || cur.default_price_paise !== p.default_price_paise) db.price_history.push({ id: db.price_history.length + 1, product_id: cur.id, machine_slot_id: null, mrp_paise: p.mrp_paise, selling_price_paise: p.default_price_paise, effective_from: iso(now()), changed_by: session.userId ?? 1, reason: reason || 'Price updated' });
-    audit('product.updated', 'product', p.sku, { mrp: cur.mrp_paise, price: cur.default_price_paise }, { mrp: p.mrp_paise, price: p.default_price_paise });
-    Object.assign(cur, p, { updated_at: iso(now()) });
-  } else {
-    const np = { ...p, id: db.products.length + 1, created_at: iso(now()), updated_at: iso(now()) } as T.Product; db.products.push(np);
-    db.price_history.push({ id: db.price_history.length + 1, product_id: np.id, machine_slot_id: null, mrp_paise: np.mrp_paise, selling_price_paise: np.default_price_paise, effective_from: iso(now()), changed_by: session.userId ?? 1, reason: 'Product created' });
-    audit('product.created', 'product', np.sku);
-  }
-  bump(); return wait(true);
+const PRODUCT_FIELDS = ['sku', 'name', 'category_id', 'mrp_paise', 'brand_id', 'description', 'size_value', 'size_unit', 'uom', 'pieces_per_uom', 'barcode', 'shelf_life_days', 'default_price_paise', 'is_popular', 'low_stock_threshold'] as const;
+/** Images: new ones arrive as data URLs from the form and are uploaded (POST /products/{id}/images); removed ones are deleted. */
+export async function saveProduct(p: Omit<T.Product, 'id' | 'created_at' | 'updated_at'> & { id?: number }, _reason = '') {
+  const f = body(Object.fromEntries(PRODUCT_FIELDS.map(k => [k, p[k] === 0 && ['size_value', 'shelf_life_days', 'pieces_per_uom', 'brand_id'].includes(k) ? '' : p[k]])), !!p.id);
+  const saved = p.id ? await send('PATCH', `/products/${p.id}`, { ...f, status: p.status }) : await send('POST', '/products', f);
+  const before = p.id ? L.product(p.id)?.images ?? [] : [];
+  for (const im of before) if (!p.images.some(x => x.id === im.id) && im.id) await send('PATCH', `/product-images/${im.id}`, { status: 'deleted' });
+  for (const im of p.images.filter(x => x.url.startsWith('data:'))) await uploadImage(saved.id, im.url);
+  const primary = p.images.find(x => x.is_primary && x.id && !x.url.startsWith('data:'));
+  if (primary && !before.find(x => x.id === primary.id)?.is_primary) await send('PATCH', `/product-images/${primary.id}`, { is_primary: true });
+  if (!p.id && p.status === 'inactive') await send('PATCH', `/products/${saved.id}`, { status: 'inactive' });
+  await reload('products'); return true;
+}
+async function uploadImage(pid: number, dataUrl: string) {
+  const blob = await (await fetch(dataUrl)).blob(); const form = new FormData(); form.append('file', blob, `image.${blob.type.split('/')[1] || 'jpg'}`);
+  const token = authToken(); if (!token) throw new Error('Session ended. Sign in again.');
+  const res = await fetch(`${API_BASE}/admin/products/${pid}/images`, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+  if (!res.ok) { const e = await res.json().catch(() => null); throw new Error(e?.error?.message ?? 'Image upload failed.'); }
 }
 export const slotsAboveMrp = (pid: number, mrp: number) => db.slots.filter(s => s.product_id === pid && s.selling_price_paise > mrp);
-export async function bulkProducts(ids: number[], patch: Partial<Pick<T.Product, 'status' | 'is_popular' | 'category_id'>>) { for (const id of ids) Object.assign(L.product(id)!, patch); audit('product.bulk_updated', 'product', ids.join(','), null, patch as Record<string, unknown>); bump(); return wait(ids.length); }
-export async function saveCategory(c: { id?: number; name: string; status: T.Category['status'] }) { if (c.id) Object.assign(L.category(c.id), c); else db.categories.push({ id: db.categories.length + 1, sort_order: db.categories.length + 1, ...c }); audit('category.saved', 'category', c.name); bump(); return wait(true); }
-export async function reorderCategories(ids: number[]) { ids.forEach((id, i) => L.category(id).sort_order = i + 1); audit('category.reordered', 'category', 'all'); bump(); return wait(true); }
-export async function saveBrand(b: { id?: number; name: string; status: T.Brand['status'] }) { if (b.id) Object.assign(L.brand(b.id), b); else db.brands.push({ id: db.brands.length + 1, ...b }); audit('brand.saved', 'brand', b.name); bump(); return wait(true); }
-
+export async function bulkProducts(ids: number[], patch: Partial<Pick<T.Product, 'status' | 'is_popular' | 'category_id'>>) {
+  const { status, ...rest } = patch;
+  if (status) await send('POST', '/products/bulk-status', { product_ids: ids, status });
+  if (Object.keys(rest).length) for (const id of ids) await send('PATCH', `/products/${id}`, rest);
+  await reload('products'); return ids.length;
+}
+export async function saveCategory(c: { id?: number; name: string; status: T.Category['status'] }) { if (c.id) await send('PATCH', `/categories/${c.id}`, { name: c.name, status: c.status }); else await send('POST', '/categories', { name: c.name }); await reload('categories'); return true; }
+export async function reorderCategories(ids: number[]) { await send('PUT', '/categories/order', { category_ids: ids }); await reload('categories'); return true; }
+export async function saveBrand(b: { id?: number; name: string; status: T.Brand['status'] }) { if (b.id) await send('PATCH', `/brands/${b.id}`, { name: b.name, status: b.status }); else await send('POST', '/brands', { name: b.name }); await reload('brands'); return true; }
 // ---------- inventory ----------
-export async function warehouseStock() { const wh = whScope(); return wait(db.warehouse_inventory.filter(w => wh.includes(w.warehouse_id)).map(w => ({ ...w, product: L.product(w.product_id)!, batch: L.batch(w.batch_id)!, warehouse: L.warehouse(w.warehouse_id) }))); }
-export async function setThresholds(map: Record<number, number>) { for (const [id, v] of Object.entries(map)) L.product(+id)!.low_stock_threshold = v; audit('product.threshold_updated', 'product', Object.keys(map).join(',')); bump(); return wait(true); }
-export async function listReceipts() { const wh = whScope(); return wait(db.receipts.filter(r => wh.includes(r.warehouse_id)).sort((a, b) => b.created_at.localeCompare(a.created_at))); }
+export async function warehouseStock() { const wh = whScope(); return db.warehouse_inventory.filter(w => wh.includes(w.warehouse_id)).map(w => ({ ...w, product: L.product(w.product_id)!, batch: L.batch(w.batch_id)!, warehouse: L.warehouse(w.warehouse_id) })).filter(w => w.product && w.batch); }
+export async function setThresholds(map: Record<number, number>) { for (const [id, v] of Object.entries(map)) await send('PATCH', `/products/${id}`, { low_stock_threshold: v }); await reload('products', 'stock'); return true; }
+export async function listReceipts() { const wh = whScope(); return db.receipts.filter(r => wh.includes(r.warehouse_id)).sort((a, b) => b.created_at.localeCompare(a.created_at)); }
+/** Part 6: every receipt starts as a draft; "receive" then moves the accepted units into the warehouse. */
 export async function saveReceipt(r: { warehouse_id: number; source_name: string; received_at: string; notes: string; items: (Omit<T.ReceiptItem, 'batch_id'> & { batch_no: string; mfg_date: string; expiry_date: string })[] }, receive: boolean) {
-  const items: T.ReceiptItem[] = r.items.map(it => {
-    let b = db.batches.find(x => x.product_id === it.product_id && x.batch_no.toLowerCase() === it.batch_no.toLowerCase());
-    if (!b) { b = { id: db.batches.length + 1, product_id: it.product_id, batch_no: it.batch_no, mfg_date: it.mfg_date, expiry_date: it.expiry_date }; db.batches.push(b); }
-    return { product_id: it.product_id, batch_id: b.id, received_qty: it.received_qty, accepted_qty: it.accepted_qty, damaged_qty: it.damaged_qty, unit_cost_paise: it.unit_cost_paise };
-  });
-  const rc: T.Receipt = { id: db.receipts.length + 1, receipt_no: `GRN-${nextSeq('receipt')}`, warehouse_id: r.warehouse_id, source_name: r.source_name, received_at: r.received_at, status: receive ? 'received' : 'draft', received_by: session.userId ?? 1, notes: r.notes, created_at: iso(now()), items };
-  db.receipts.unshift(rc);
-  if (receive) receiveItems(rc);
-  audit(receive ? 'stock.received' : 'receipt.drafted', 'stock_receipt', rc.receipt_no); bump(); return wait(rc);
+  const rc = await send('POST', '/stock-receipts', body({ warehouse_id: r.warehouse_id, source_name: r.source_name, notes: r.notes, items: r.items.map(it => body({ product_id: it.product_id, batch_no: it.batch_no, mfg_date: it.mfg_date, expiry_date: it.expiry_date, received_qty: it.received_qty, damaged_qty: it.damaged_qty, unit_cost_paise: it.unit_cost_paise ?? '' }, false)) }, false));
+  if (receive) await send('POST', `/stock-receipts/${rc.id}/receive`);
+  await reload('stock'); return db.receipts.find(x => x.id === rc.id)!;
 }
-function receiveItems(rc: T.Receipt) {
-  for (const it of rc.items) {
-    let w = db.warehouse_inventory.find(x => x.warehouse_id === rc.warehouse_id && x.product_id === it.product_id && x.batch_id === it.batch_id);
-    if (!w) { w = { id: db.warehouse_inventory.length + 1, warehouse_id: rc.warehouse_id, product_id: it.product_id, batch_id: it.batch_id, qty_on_hand: 0, qty_reserved: 0, qty_damaged: 0, updated_at: iso(now()) }; db.warehouse_inventory.push(w); }
-    w.qty_on_hand += it.accepted_qty; w.qty_damaged += it.damaged_qty; w.updated_at = iso(now());
-    ledger({ movement_type: 'RECEIPT', product_id: it.product_id, batch_id: it.batch_id, quantity: it.accepted_qty, from: null, to: { kind: 'warehouse', id: rc.warehouse_id }, balance_after: w.qty_on_hand, reference_type: 'receipt', reference_id: rc.receipt_no, machine_id: null });
-  }
+
+export async function receiveDraft(id: number) { await send('POST', `/stock-receipts/${id}/receive`); await reload('stock'); return db.receipts.find(r => r.id === id)!; }
+export async function cancelReceipt(id: number) { await send('POST', `/stock-receipts/${id}/cancel`); await reload('stock'); return db.receipts.find(r => r.id === id)!; }
+export async function listAdjustments() { return db.adjustments.map(a => ({ ...a, product: L.product(a.product_id)!, slot: a.machine_slot_id ? L.slot(a.machine_slot_id) ?? null : null })).filter(a => a.product); }
+export async function requestAdjustment(a: { warehouse_id: number | null; machine_slot_id: number | null; product_id: number; batch_id: number | null; qty_change: number; reason: T.AdjReason; note: string }) {
+  const x = await send('POST', '/stock-adjustments', body({ warehouse_id: a.warehouse_id ?? undefined, machine_slot_id: a.machine_slot_id ?? undefined, product_id: a.product_id, batch_id: a.batch_id ?? undefined, qty_change: a.qty_change, reason: a.reason, note: a.note }, false));
+  await reload('stock'); return db.adjustments.find(y => y.id === x.id)!;
 }
-export async function receiveDraft(id: number) { const rc = db.receipts.find(r => r.id === id)!; rc.status = 'received'; rc.received_at = iso(now()); receiveItems(rc); audit('stock.received', 'stock_receipt', rc.receipt_no); bump(); return wait(rc); }
-export async function cancelReceipt(id: number) { const rc = db.receipts.find(r => r.id === id)!; rc.status = 'cancelled'; audit('receipt.cancelled', 'stock_receipt', rc.receipt_no); bump(); return wait(rc); }
-export async function listAdjustments() { return wait(db.adjustments.map(a => ({ ...a, product: L.product(a.product_id)!, slot: a.machine_slot_id ? L.slot(a.machine_slot_id) : null }))); }
-export async function requestAdjustment(a: { warehouse_id: number | null; machine_slot_id: number | null; product_id: number; batch_id: number | null; qty_change: number; reason: T.AdjReason; note: string }) { const x: T.Adjustment = { id: db.adjustments.length + 1, adjustment_no: `ADJ-${nextSeq('adjustment')}`, status: 'pending', requested_by: session.userId ?? 1, approved_by: null, created_at: iso(now()), approved_at: null, ...a }; db.adjustments.unshift(x); audit('adjustment.requested', 'stock_adjustment', x.adjustment_no, null, { qty: a.qty_change }, a.reason); bump(); return wait(x); }
-export async function decideAdjustment(id: number, approve: boolean, note = '') {
-  const a = db.adjustments.find(x => x.id === id)!; a.status = approve ? 'approved' : 'rejected'; a.approved_by = session.userId; a.approved_at = iso(now()); if (note) a.note = a.note ? `${a.note} · ${note}` : note;
-  if (approve) {
-    const mt: T.Movement = a.reason === 'damaged' ? 'DAMAGE' : a.reason === 'expired' ? 'EXPIRED' : a.reason === 'missing' ? 'MISSING' : 'ADJUSTMENT';
-    if (a.machine_slot_id) { const s = L.slot(a.machine_slot_id); s.quantity_on_hand = Math.max(0, Math.min(s.capacity, s.quantity_on_hand + a.qty_change)); if (s.batches[0]) s.batches[0].quantity = Math.max(0, s.batches[0].quantity + a.qty_change); ledger({ movement_type: mt, product_id: a.product_id, batch_id: a.batch_id, quantity: Math.abs(a.qty_change), from: a.qty_change < 0 ? { kind: 'slot', id: s.id } : null, to: a.qty_change > 0 ? { kind: 'slot', id: s.id } : null, balance_after: s.quantity_on_hand, reference_type: 'adjustment', reference_id: a.adjustment_no, machine_id: s.machine_id }); }
-    else if (a.warehouse_id) { const w = db.warehouse_inventory.find(x => x.warehouse_id === a.warehouse_id && x.product_id === a.product_id && (!a.batch_id || x.batch_id === a.batch_id)); if (w) { w.qty_on_hand = Math.max(0, w.qty_on_hand + a.qty_change); if (a.reason === 'damaged') w.qty_damaged += Math.abs(a.qty_change); } ledger({ movement_type: mt, product_id: a.product_id, batch_id: a.batch_id, quantity: Math.abs(a.qty_change), from: a.qty_change < 0 ? { kind: 'warehouse', id: a.warehouse_id } : null, to: a.qty_change > 0 ? { kind: 'warehouse', id: a.warehouse_id } : null, balance_after: w?.qty_on_hand ?? null, reference_type: 'adjustment', reference_id: a.adjustment_no, machine_id: null }); }
-  }
-  audit(approve ? 'adjustment.approved' : 'adjustment.rejected', 'stock_adjustment', a.adjustment_no, null, null, note || null); bump(); return wait(a);
-}
-export async function refillerStock() { const u = me(); return wait(db.refiller_inventory.filter(r => r.qty_on_hand > 0 && (u?.role !== 'refiller' || r.user_id === u.id)).map(r => ({ ...r, user: L.user(r.user_id)!, product: L.product(r.product_id)!, batch: L.batch(r.batch_id) }))); }
+export async function decideAdjustment(id: number, approve: boolean, _note = '') { await send('POST', `/stock-adjustments/${id}/${approve ? 'approve' : 'reject'}`); await reload('stock', 'machines'); return db.adjustments.find(x => x.id === id)!; }
+export async function refillerStock() { const u = me(); return db.refiller_inventory.filter(r => r.qty_on_hand > 0 && (u?.role !== 'refiller' || r.user_id === u.id)).map(r => ({ ...r, user: L.user(r.user_id) ?? { ...me()!, id: r.user_id }, product: L.product(r.product_id)!, batch: L.batch(r.batch_id) })).filter(r => r.product); }
 export async function returnToWarehouse(rid_: number, qty: number) {
-  const r = db.refiller_inventory.find(x => x.id === rid_)!; const u = L.user(r.user_id)!; const wid = u.warehouse_ids[0] ?? 1;
-  r.qty_on_hand -= qty; const w = db.warehouse_inventory.find(x => x.warehouse_id === wid && x.product_id === r.product_id && x.batch_id === r.batch_id); if (w) w.qty_on_hand += qty;
-  ledger({ movement_type: 'RETURN', product_id: r.product_id, batch_id: r.batch_id, quantity: qty, from: { kind: 'user', id: r.user_id }, to: { kind: 'warehouse', id: wid }, balance_after: w?.qty_on_hand ?? null, reference_type: 'return', reference_id: `R-${r.id}`, machine_id: null });
-  audit('stock.returned', 'refiller_inventory', u.full_name, null, { qty }); bump(); return wait(true);
+  const r = db.refiller_inventory.find(x => x.id === rid_)!; const u = L.user(r.user_id);
+  const wid = u?.warehouse_ids[0] ?? db.refill_tasks.find(t => t.assigned_to === r.user_id)?.warehouse_id ?? db.warehouses[0]?.id;
+  await send('POST', '/refiller-stock/return', { user_id: r.user_id, warehouse_id: wid, items: [{ product_id: r.product_id, batch_id: r.batch_id, quantity: qty }] });
+  await reload('refills', 'stock'); return true;
 }
-export async function listLedger() { return wait(db.ledger); }
+export async function listLedger() { return db.ledger; }
 export const placeName = (p: T.Place | null) => !p ? '—' : p.kind === 'warehouse' ? L.warehouse(p.id).code : p.kind === 'user' ? L.user(p.id)?.full_name ?? 'Refiller' : (() => { const s = L.slot(p.id); return s ? `${L.machine(s.machine_id).machine_code} · slot ${s.slot_code}` : 'Slot'; })();
 
 // ---------- sales ----------
-export async function listOrders() { const ids = scopeIds(); return wait(db.orders.filter(o => ids.has(o.machine_id))); }
-export async function getOrder(no: string) { const o = db.orders.find(x => x.order_no === no); return wait(o ? { o, refunds: db.refunds.filter(r => r.order_id === o.id), machine: L.machine(o.machine_id) } : null); }
+export async function listOrders() { const ids = scopeIds(); return db.orders.filter(o => ids.has(o.machine_id)); }
+export async function getOrder(no: string) { const o = db.orders.find(x => x.order_no === no); return o ? { o, refunds: db.refunds.filter(r => r.order_id === o.id), machine: L.machine(o.machine_id) } : null; }
 export const paidAmount = (o: T.Order) => o.payments.filter(p => p.status === 'captured').reduce((a, p) => a + p.amount_paise, 0);
 export const refundedAmount = (oid: number) => db.refunds.filter(r => r.order_id === oid && r.status !== 'failed').reduce((a, r) => a + r.amount_paise, 0);
 /** Simulated gateway refund (W14). */
-export async function manualRefund(orderId: number, amount: number, reason: string, line: number | null = null) {
-  const o = L.order(orderId); const max = paidAmount(o) - refundedAmount(orderId);
-  if (amount <= 0 || amount > max) throw new Error(`Amount must be between ₹0.01 and ${inr(max)}.`);
-  const r: T.Refund = { id: db.refunds.length + 1, refund_no: `RF-${String(9000 + db.refunds.length)}`, order_id: orderId, line_no: line, payment_id: o.payments.at(-1)!.id, razorpay_refund_id: null, amount_paise: amount, reason: 'manual', trigger: 'manual', status: 'pending', initiated_by: session.userId, created_at: iso(now()), processed_at: null, failure_reason: null };
-  db.refunds.push(r); if (amount === max) o.status = 'refunded';
-  audit('refund.initiated', 'order', o.order_no, null, { amount: inr(amount) }, reason); bump();
-  setTimeout(() => { r.status = 'processed'; r.processed_at = iso(now()); r.razorpay_refund_id = `rfnd_${rid()}`; bump(); }, 2500);
-  return wait(r);
+/** Recorded as "pending"; sending it to Razorpay comes with the gateway connection (Parts 3–7 §1). */
+export async function manualRefund(orderId: number, amount: number, _reason: string, line: number | null = null) {
+  const o = L.order(orderId), pay = o.payments.find(p => p.status === 'captured');
+  if (!pay) throw new Error('This order has no captured payment to refund.');
+  const item = line != null ? o.items.find(i => i.line_no === line) : null;
+  const r = await send('POST', `/payments/${pay.id}/refunds`, body({ amount_paise: amount, order_item_id: item?.id, reason: 'manual' }, false));
+  await reload('sales'); return db.refunds.find(x => x.id === r.id) ?? r;
 }
-export async function reviewUnknown(orderId: number, line: number, refund: boolean, note: string) {
-  const o = L.order(orderId), it = o.items.find(i => i.line_no === line)!;
-  it.review = refund ? 'refunded' : 'no_refund'; it.review_note = note;
-  if (refund) { it.item_status = 'refunded'; db.refunds.push({ id: db.refunds.length + 1, refund_no: `RF-${String(9000 + db.refunds.length)}`, order_id: o.id, line_no: line, payment_id: o.payments.at(-1)!.id, razorpay_refund_id: null, amount_paise: it.unit_price_paise * it.unknown_qty, reason: 'unknown_reviewed', trigger: 'manual', status: 'pending', initiated_by: session.userId, created_at: iso(now()), processed_at: null, failure_reason: null }); const r = db.refunds.at(-1)!; setTimeout(() => { r.status = 'processed'; r.processed_at = iso(now()); r.razorpay_refund_id = `rfnd_${rid()}`; bump(); }, 2500); }
-  db.alerts.filter(a => a.order_id === o.id && a.alert_type === 'unknown_dispense' && a.status !== 'resolved').forEach(a => { a.status = 'resolved'; a.resolved_at = iso(now()); a.resolved_by = session.userId; a.resolution_note = refund ? 'Refunded after review' : `No refund: ${note}`; });
-  audit('refund.reviewed', 'order', o.order_no, null, { decision: refund ? 'refund' : 'no_refund' }, note); bump(); return wait(true);
+export async function reviewUnknown(orderId: number, line: number, refund: boolean, _note: string) {
+  const it = L.order(orderId).items.find(i => i.line_no === line)!;
+  await send('POST', `/order-items/${it.id}/resolve-unknown`, { outcome: refund ? 'not_dispensed' : 'dispensed' });
+  await reload('sales'); return true;
 }
-export async function listRefunds() { const ids = scopeIds(); return wait(db.refunds.filter(r => ids.has(L.order(r.order_id).machine_id)).map(r => ({ ...r, order: L.order(r.order_id) }))); }
-export async function reviewQueue() { const ids = scopeIds(); return wait(db.orders.filter(o => ids.has(o.machine_id) && o.items.some(i => i.review === 'pending'))); }
-export async function retryRefund(id: number) { const r = db.refunds.find(x => x.id === id)!; r.status = 'pending'; r.failure_reason = null; audit('refund.retried', 'refund', r.refund_no); bump(); setTimeout(() => { r.status = 'processed'; r.processed_at = iso(now()); r.razorpay_refund_id = `rfnd_${rid()}`; db.alerts.filter(a => a.alert_type === 'refund_failed' && a.order_id === r.order_id).forEach(a => { a.status = 'resolved'; a.resolved_at = iso(now()); a.resolution_note = 'Retried successfully'; }); bump(); }, 2000); return wait(r); }
-export async function markPaymentReviewed(orderId: number, note: string) { const o = L.order(orderId); o.payments.forEach(p => { if (p.reconciliation_status === 'mismatch') p.reconciliation_status = 'matched'; }); db.alerts.filter(a => a.order_id === orderId && a.alert_type === 'payment_mismatch').forEach(a => { a.status = 'resolved'; a.resolved_at = iso(now()); a.resolution_note = note; }); audit('payment.reconciled', 'order', o.order_no, null, null, note); bump(); return wait(true); }
-
+export async function listRefunds() { const ids = scopeIds(); return db.refunds.filter(r => L.order(r.order_id) && ids.has(L.order(r.order_id).machine_id)).map(r => ({ ...r, order: L.order(r.order_id) })); }
+export async function reviewQueue() { const ids = scopeIds(); return db.orders.filter(o => ids.has(o.machine_id) && o.items.some(i => i.review === 'pending')); }
+export async function retryRefund(id: number) { await send('POST', `/refunds/${id}/retry`); await reload('sales'); return db.refunds.find(x => x.id === id)!; }
+export async function markPaymentReviewed(orderId: number, _note: string) { for (const p of L.order(orderId).payments.filter(x => x.reconciliation_status !== 'matched')) await send('POST', `/payments/${p.id}/review`, { reconciliation_status: 'matched' }); await reload('sales'); return true; }
 // ---------- alerts ----------
 export async function listAlerts() { const ids = scopeIds(); const wh = whScope(); return wait(db.alerts.filter(a => (a.machine_id ? ids.has(a.machine_id) : a.warehouse_id ? wh.includes(a.warehouse_id) : true))); }
 export async function alertAction(ids: number[], action: 'ack' | 'resolve' | 'assign' | 'read', extra: { note?: string; userId?: number } = {}) {
@@ -514,22 +481,35 @@ export async function saveSchedule(s: Omit<T.ScheduledReport, 'id' | 'created_at
 }
 
 // ---------- warehouses, users, roles ----------
-export async function listWarehouses() { return wait(warehousesForUser().map(w => ({ ...w, machines: db.machines.filter(m => m.warehouse_id === w.id).length, units: db.warehouse_inventory.filter(i => i.warehouse_id === w.id).reduce((a, i) => a + i.qty_on_hand, 0), value: db.warehouse_inventory.filter(i => i.warehouse_id === w.id).reduce((a, i) => a + i.qty_on_hand * L.product(i.product_id)!.mrp_paise, 0), managers: db.users.filter(u => u.role === 'warehouse_manager' && u.warehouse_ids.includes(w.id)) }))); }
-export async function saveWarehouse(w: Omit<T.Warehouse, 'id' | 'created_at'> & { id?: number }) { if (w.id) Object.assign(L.warehouse(w.id), w); else db.warehouses.push({ ...w, id: db.warehouses.length + 1, created_at: iso(now()) }); audit(w.id ? 'warehouse.updated' : 'warehouse.created', 'warehouse', w.code); bump(); return wait(true); }
-export const warehouseCodeTaken = (c: string, except?: number) => db.warehouses.some(w => w.code.toLowerCase() === c.toLowerCase() && w.id !== except);
-export async function assignManagers(wid: number, userIds: number[]) { for (const u of db.users.filter(x => x.role === 'warehouse_manager')) { u.warehouse_ids = u.warehouse_ids.filter(x => x !== wid); if (userIds.includes(u.id)) u.warehouse_ids.push(wid); } audit('warehouse.managers_assigned', 'warehouse', L.warehouse(wid).code); bump(); return wait(true); }
-export async function listUsers() { return wait(db.users.map(u => ({ ...u }))); }
-export const emailTaken = (e: string, except?: number) => db.users.some(u => u.email.toLowerCase() === e.toLowerCase() && u.id !== except);
-export async function saveUser(u: Omit<T.User, 'id' | 'created_at' | 'last_login_at' | 'pin_failed_attempts' | 'pin_locked_until' | 'tint'> & { id?: number }) {
-  if (u.id) { const cur = L.user(u.id)!; audit('user.updated', 'user', cur.email, { role: cur.role, status: cur.status }, { role: u.role, status: u.status }); Object.assign(cur, u); if (u.status === 'blocked') db.sessions.filter(s => s.user_id === u.id && !s.revoked_at).forEach(s => s.revoked_at = iso(now())); }
-  else { db.users.push({ ...u, id: db.users.length + 1, created_at: iso(now()), last_login_at: null, pin_failed_attempts: 0, pin_locked_until: null, tint: db.users.length % 5 }); audit('user.created', 'user', u.email); }
-  bump(); return wait(true);
+export async function listWarehouses() { return warehousesForUser().map(w => ({ ...w, machines: db.machines.filter(m => m.warehouse_id === w.id).length, units: db.warehouse_inventory.filter(i => i.warehouse_id === w.id).reduce((a, i) => a + i.qty_on_hand, 0), value: db.warehouse_inventory.filter(i => i.warehouse_id === w.id).reduce((a, i) => a + i.qty_on_hand * (L.product(i.product_id)?.mrp_paise ?? 0), 0), managers: db.users.filter(u => u.role === 'warehouse_manager' && u.warehouse_ids.includes(w.id)) })); }
+export async function saveWarehouse(w: Omit<T.Warehouse, 'id' | 'created_at'> & { id?: number }) {
+  const { id, ...f } = w; const b = body(f, !!id);
+  if (id) await send('PATCH', `/warehouses/${id}`, b); else { delete b.status; await send('POST', '/warehouses', b); }
+  await reload('warehouses'); return true;
 }
-/** Simulated: real PINs are hashed server-side; this shows a one-time PIN. */
-export async function resetRefillerPin(id: number) { const u = L.user(id)!; u.pin_failed_attempts = 0; u.pin_locked_until = null; audit('user.pin_reset', 'user', u.email); bump(); return wait(String(Math.floor(1000 + Math.random() * 9000))); }
-export async function revokeSession(id: string) { const s = db.sessions.find(x => x.id === id)!; s.revoked_at = iso(now()); audit('session.revoked', 'user_session', id); bump(); return wait(true); }
+export const warehouseCodeTaken = (c: string, except?: number) => db.warehouses.some(w => w.code.toLowerCase() === c.toLowerCase() && w.id !== except);
+export async function assignManagers(wid: number, userIds: number[]) {
+  for (const u of db.users.filter(x => x.role === 'warehouse_manager')) { const has = u.warehouse_ids.includes(wid), want = userIds.includes(u.id); if (has !== want) await send('PUT', `/users/${u.id}/warehouses`, { warehouse_ids: want ? [...u.warehouse_ids, wid] : u.warehouse_ids.filter(x => x !== wid) }); }
+  await reload('users'); return true;
+}
+export async function listUsers() { return db.users.map(u => ({ ...u })); }
+export const emailTaken = (e: string, except?: number) => db.users.some(u => u.email.toLowerCase() === e.toLowerCase() && u.id !== except);
+/** New users get a one-time password (email login) and/or a machine PIN (refiller code); both are shown once. */
+export async function saveUser(u: Omit<T.User, 'id' | 'created_at' | 'last_login_at' | 'pin_failed_attempts' | 'pin_locked_until' | 'tint'> & { id?: number }): Promise<{ one_time_password: string | null; machine_pin: string | null }> {
+  const f = { full_name: u.full_name, email: u.email, refiller_code: u.refiller_code ?? '', phone: u.phone, role: u.role };
+  let id = u.id, out = { one_time_password: null as string | null, machine_pin: null as string | null };
+  if (id) await send('PATCH', `/users/${id}`, body({ ...f, status: u.status }, true));
+  else { const r = await send('POST', '/users', body(f, false)); id = r.user.id; out = { one_time_password: r.one_time_password, machine_pin: r.machine_pin }; }
+  const cur = db.users.find(x => x.id === id), same = (a: number[] = [], b: number[] = []) => [...a].sort().join() === [...b].sort().join();
+  if (!same(cur?.warehouse_ids, u.warehouse_ids)) await send('PUT', `/users/${id}/warehouses`, { warehouse_ids: u.warehouse_ids });
+  if (!same(cur?.machine_ids, u.machine_ids)) await send('PUT', `/users/${id}/machines`, { machine_ids: u.machine_ids });
+  await reload('users'); return out;
+}
+export async function resetRefillerPin(id: number) { const r = await send('POST', `/users/${id}/reset-pin`); await reload('users'); return String(r.machine_pin); }
+export async function resetUserPassword(id: number) { const r = await send('POST', `/users/${id}/reset-password`); await reload('users'); return String(r.one_time_password); }
+export async function revokeSession(id: string) { const s = db.sessions.find(x => x.id === id)!; await send('DELETE', s.user_id === session.userId ? `/me/sessions/${id}` : `/users/${s.user_id}/sessions/${id}`); await reload('users'); return true; }
 export const sessionsOf = (uid: number) => db.sessions.filter(s => s.user_id === uid);
-export async function setRolePermissions(role: T.RoleCode, perms: string[]) { audit('role.updated', 'role', role, { count: db.role_permissions[role].length }, { count: perms.length }); db.role_permissions[role] = perms; bump(); return wait(true); }
+export async function setRolePermissions(role: T.RoleCode, perms: string[]) { const r = db.roles.find(x => x.code === role)!; await send('PUT', `/roles/${r.id}/permissions`, { permissions: perms }); await reload('roles'); return true; }
 export const rolePerms = (r: T.RoleCode) => db.role_permissions[r];
 export const permissions = () => db.permissions;
 
@@ -548,50 +528,14 @@ export async function setRolloutStatus(id: number, status: T.Rollout['status']) 
 // ---------- settings, audit, profile ----------
 export async function saveSettings(vals: Record<string, string | number>) { for (const [k, v] of Object.entries(vals)) { const s = db.settings.find(x => x.key === k)!; if (s.value !== v) { audit('setting.updated', 'system_setting', k, { value: s.value }, { value: v }); s.value = v; s.updated_by = session.userId; s.updated_at = iso(now()); } } bump(); return wait(true); }
 export async function listAudit() { return wait(db.audit); }
-export async function updateProfile(p: { full_name: string; phone: string }) { const u = me()!; Object.assign(u, p); audit('profile.updated', 'user', u.email); bump(); return wait(u); }
-
+export async function updateProfile(p: { full_name: string; phone: string }) { const r = await send('PATCH', '/me', body(p, true)); Object.assign(me()!, { full_name: r.full_name, phone: r.phone ?? '' }); await reload('users'); return me()!; }
+/** Ends every session, this one included: the caller sends the user to the login page. */
+export async function changePassword(current_password: string, new_password: string) { await send('POST', '/me/password', { current_password, new_password }); return true; }
 // ---------- alerts raised by events (dedupe by key) ----------
-function raiseAlert(a: Pick<T.Alert, 'alert_type' | 'severity' | 'machine_id' | 'slot_id' | 'order_id' | 'title' | 'details' | 'dedupe_key'>) {
-  const t = iso(now()), open = db.alerts.find(x => x.dedupe_key === a.dedupe_key && x.status !== 'resolved');
-  if (open) { open.occurrence_count++; open.last_seen = t; open.read = false; return; }
-  db.alerts.unshift({ id: db.alerts.length + 1, warehouse_id: a.machine_id ? L.machine(a.machine_id).warehouse_id : null, status: 'open', assigned_to: null, acknowledged_by: null, acknowledged_at: null, resolved_by: null, resolved_at: null, resolution_note: null, occurrence_count: 1, first_seen: t, last_seen: t, read: false, ...a });
-}
 
-/** Simulated kiosk sale (G-36): the dashboard has no machines sending real orders, so a tester can create one sale
- *  from a slot and choose the dispense result to exercise stock, refunds, alerts and reports. Labelled Simulated in the UI. */
-export async function simulateSale(mid: number, slotId: number, qty: number, result: 'success' | 'failed' | 'unknown') {
-  const m = L.machine(mid), s = L.slot(slotId), p = L.product(s.product_id);
-  if (!p) throw new Error('This slot has no product.');
-  if (m.status !== 'active') throw new Error('Only active machines can sell. Pair the screen first.');
-  if (!sellable(s).ok) throw new Error(`Slot ${s.slot_code} can't sell: ${sellable(s).reason}.`);
-  if (qty < 1 || qty > s.quantity_on_hand) throw new Error(`Slot ${s.slot_code} has ${s.quantity_on_hand} in stock.`);
-  const t = now(), id = db.orders.length + 1, order_no = `${rid(3)}-${String(10000 + id)}`, price = s.selling_price_paise;
-  const ok = result === 'success', disp: T.DispenseEvent[] = [];
-  for (let u = 1; u <= qty; u++) { const r = u < qty || ok ? 'success' : result; disp.push({ id: rid(16), line_no: 1, unit_no: u, machine_slot_id: s.id, batch_id: s.batches[0]?.batch_id ?? null, result: r, error_code: r === 'failed' ? 'MOTOR_TIMEOUT' : r === 'unknown' ? 'DROP_SENSOR_NO_SIGNAL' : null, finished_at: iso(t + u * 4000) }); }
-  const good = disp.filter(d => d.result === 'success').length, failed = disp.filter(d => d.result === 'failed').length, unknown = disp.filter(d => d.result === 'unknown').length;
-  const o: T.Order = { id, order_no, machine_id: mid, status: failed || unknown ? 'partially_completed' : 'completed', subtotal_mrp_paise: p.mrp_paise * qty, discount_paise: (p.mrp_paise - price) * qty, total_paise: price * qty, item_count: qty, created_at: iso(t - 90000), paid_at: iso(t - 60000), completed_at: iso(t + qty * 4000),
-    items: [{ line_no: 1, machine_slot_id: s.id, product_id: p.id, quantity: qty, mrp_paise: p.mrp_paise, unit_price_paise: price, line_total_paise: price * qty, item_status: failed ? 'stuck' : unknown ? 'unknown' : 'dispensed', dispensed_qty: good, failed_qty: failed, unknown_qty: unknown, review: unknown ? 'pending' : 'none' }],
-    payments: [{ id: id * 3 + 1, attempt_no: 1, razorpay_qr_id: `qr_${rid()}`, razorpay_order_id: `order_${rid()}`, razorpay_payment_id: `pay_${rid()}`, upi_ref: String(Math.floor(1e11 + Math.random() * 9e11)), amount_paise: price * qty, method: 'upi', status: 'captured', qr_expires_at: iso(t + 90000), confirmed_at: iso(t - 60000), failure_reason: null, reconciliation_status: 'matched', events: [{ id: `evt_${rid()}`, event_type: 'payment.captured', signature_valid: true, processing_result: 'ok', received_at: iso(t - 59000) }] }], dispense: disp };
-  db.orders.push(o); m.last_seen_at = iso(t);
-  const out = good + unknown; s.quantity_on_hand -= out; if (s.batches[0]) s.batches[0].quantity = Math.max(0, s.batches[0].quantity - out);
-  if (good) ledger({ movement_type: 'SALE', product_id: p.id, batch_id: s.batches[0]?.batch_id ?? null, quantity: good, from: { kind: 'slot', id: s.id }, to: null, balance_after: s.quantity_on_hand, reference_type: 'order', reference_id: order_no, machine_id: mid, user_id: null });
-  if (failed) {
-    s.consecutive_failures += failed;
-    db.machine_errors.push({ id: db.machine_errors.length + 1, machine_id: mid, slot_id: s.id, order_id: id, error_code: 'MOTOR_TIMEOUT', error_message: `Slot ${s.slot_code}: motor did not complete a turn`, severity: 'warning', occurred_at: iso(t), received_at: iso(t + 1500) });
-    const r: T.Refund = { id: db.refunds.length + 1, refund_no: `RF-${String(9000 + db.refunds.length)}`, order_id: id, line_no: 1, payment_id: o.payments[0].id, razorpay_refund_id: null, amount_paise: price * failed, reason: 'stuck', trigger: 'auto', status: 'pending', initiated_by: null, created_at: iso(t), processed_at: null, failure_reason: null };
-    db.refunds.push(r); setTimeout(() => { r.status = 'processed'; r.processed_at = iso(now()); r.razorpay_refund_id = `rfnd_${rid()}`; bump(); }, 2500);
-    if (s.consecutive_failures >= Number(all.setting('slot_block_after_failures') ?? 3)) { s.status = 'blocked'; raiseAlert({ alert_type: 'slot_blocked', severity: 'critical', machine_id: mid, slot_id: s.id, order_id: id, title: `Slot ${s.slot_code} blocked on ${m.machine_code}`, details: `${s.consecutive_failures} failed dispenses in a row. Clear the jam, test dispense, then reset slot failures.`, dedupe_key: `slot_blocked:${s.id}` }); }
-  } else if (good) s.consecutive_failures = 0;
-  if (unknown) {
-    s.stock_verified = false;
-    db.machine_errors.push({ id: db.machine_errors.length + 1, machine_id: mid, slot_id: s.id, order_id: id, error_code: 'DROP_SENSOR_NO_SIGNAL', error_message: `Slot ${s.slot_code}: drop sensor did not confirm the product`, severity: 'warning', occurred_at: iso(t), received_at: iso(t + 1500) });
-    raiseAlert({ alert_type: 'unknown_dispense', severity: 'warning', machine_id: mid, slot_id: s.id, order_id: id, title: `Unknown dispense on ${m.machine_code} slot ${s.slot_code}`, details: `Order ${order_no}: decide refund or no refund in the review queue.`, dedupe_key: `unknown:${id}` });
-  }
-  const low = Number(all.setting('low_stock_percent') ?? 25) / 100;
-  if (s.quantity_on_hand / s.capacity <= low) raiseAlert({ alert_type: 'low_stock', severity: s.quantity_on_hand ? 'warning' : 'critical', machine_id: mid, slot_id: s.id, order_id: null, title: `Low stock on ${m.machine_code} slot ${s.slot_code}`, details: `${p.name}: ${s.quantity_on_hand} of ${s.capacity} left.`, dedupe_key: `low:${s.id}` });
-  bump(); return wait(o, 300);
+export async function simulateSale(_mid: number, _slotId: number, _qty: number, _result: 'success' | 'failed' | 'unknown'): Promise<T.Order> {
+  throw new Error('Sales come from the machines. Test sales are no longer made from the dashboard.');
 }
-
 // ---------- background progress for user-started OTA rollouts (simulated) ----------
 let timer: number | null = null;
 export function startSimulation() {

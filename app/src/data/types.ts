@@ -9,18 +9,18 @@ export interface Permission { code: string; module: string; description: string 
 export interface User {
   id: ID; role: RoleCode; full_name: string; email: string; phone: string; refiller_code?: string;
   pin_failed_attempts: number; pin_locked_until: ISO | null; status: 'active' | 'inactive' | 'blocked';
-  last_login_at: ISO | null; created_at: ISO; tint: number;
+  last_login_at: ISO | null; created_at: ISO; tint: number; has_machine_pin?: boolean;
   warehouse_ids: ID[]; machine_ids: ID[]; // user_warehouse_access / user_machine_access (active rows)
 }
 export interface Session { id: string; user_id: ID; ip_address: string; user_agent: string; created_at: ISO; expires_at: ISO; revoked_at: ISO | null }
 export interface Warehouse { id: ID; code: string; name: string; address: string; city: string; state: string; pincode: string; phone: string; status: 'active' | 'inactive'; created_at: ISO }
 export interface Location {
   id: ID; name: string; location_type: 'office' | 'gym' | 'college' | 'hospital' | 'other'; address: string; city: string; state: string; pincode: string;
-  latitude: number; longitude: number; contact_name: string; contact_phone: string; contact_email: string; status: 'active' | 'inactive';
+  latitude: number | null; longitude: number | null; contact_name: string; contact_phone: string; contact_email: string; status: 'active' | 'inactive';
 }
 export interface MachineGroup { id: ID; name: string; description: string; machine_ids: ID[]; created_at: ISO }
 export interface LayoutSlot { tray_no: number; slot_no: number; slot_type: 'spring' | 'belt'; default_capacity: number; is_usable: boolean }
-export interface MachineModel { id: ID; name: string; manufacturer: string; board_type: string; tray_count: number; total_slot_positions: number; notes: string; status: 'active' | 'inactive'; kind: 'cold' | 'snack' | 'combo'; layout: LayoutSlot[] }
+export interface MachineModel { id: ID; name: string; manufacturer: string; board_type: string; tray_count: number; total_slot_positions: number; notes: string; status: 'active' | 'inactive'; kind?: 'cold' | 'snack' | 'combo'; layout: LayoutSlot[] }
 export type MachineStatus = 'new' | 'active' | 'maintenance' | 'out_of_service' | 'retired';
 export interface Machine {
   id: ID; machine_code: string; name: string; serial_number: string; model_id: ID; warehouse_id: ID; location_id: ID;
@@ -35,7 +35,7 @@ export interface Slot {
   capacity: number; quantity_on_hand: number; selling_price_paise: number; is_visible: boolean; is_enabled: boolean;
   status: 'ok' | 'blocked' | 'faulty'; consecutive_failures: number; stock_verified: boolean; version: number; batches: SlotBatch[];
 }
-export interface ConfigVersion { id: ID; machine_id: ID; version_no: number; changed_by: ID; change_note: string; created_at: ISO; acknowledged_at: ISO | null; slot_count: number }
+export interface ConfigVersion { id: ID; machine_id: ID; version_no: number; changed_by: ID; changed_by_name?: string; change_note: string; created_at: ISO; acknowledged_at: ISO | null; slot_count: number }
 export interface Device { id: ID; machine_id: ID; device_uid: string; device_model: string; os_version: string; status: 'active' | 'revoked'; paired_at: ISO; revoked_at: ISO | null; last_seen_at: ISO | null }
 export interface PairingCode { id: ID; machine_id: ID; code: string; created_by: ID; created_at: ISO; expires_at: ISO; used_at: ISO | null; failed_attempts: number; status: 'active' | 'used' | 'expired' | 'cancelled' }
 export interface StatusHistory { id: ID; machine_id: ID; status: 'online' | 'offline' | 'maintenance' | 'out_of_service'; reason: string; started_at: ISO; ended_at: ISO | null }
@@ -49,17 +49,17 @@ export interface Rollout { id: ID; release_id: ID; target_type: 'all' | 'group' 
 
 export interface Brand { id: ID; name: string; status: 'active' | 'inactive' }
 export interface Category { id: ID; name: string; sort_order: number; status: 'active' | 'inactive' }
-export interface ProductImage { id: ID; url: string; is_primary: boolean; status: 'active' | 'deleted'; uploaded_at: ISO }
+export interface ProductImage { id: ID; url: string; thumb_url?: string; is_primary: boolean; status: 'active' | 'inactive' | 'deleted'; uploaded_at: ISO }
 export interface Product {
   id: ID; sku: string; name: string; brand_id: ID; category_id: ID; description: string; size_value: number; size_unit: 'ml' | 'g' | 'pcs';
   uom: string; pieces_per_uom: number; barcode: string; shelf_life_days: number; mrp_paise: number; default_price_paise: number;
-  is_popular: boolean; low_stock_threshold: number; status: 'active' | 'inactive'; created_at: ISO; updated_at: ISO; color: string; images: ProductImage[];
+  is_popular: boolean; low_stock_threshold: number; status: 'active' | 'inactive'; created_at: ISO; updated_at: ISO; color: string; thumb_url?: string | null; images: ProductImage[];
 }
 export interface Batch { id: ID; product_id: ID; batch_no: string; mfg_date: string; expiry_date: string }
 export interface PriceHistory { id: ID; product_id: ID; machine_slot_id: ID | null; mrp_paise: number; selling_price_paise: number; effective_from: ISO; changed_by: ID; reason: string }
 export interface WarehouseInv { id: ID; warehouse_id: ID; product_id: ID; batch_id: ID; qty_on_hand: number; qty_reserved: number; qty_damaged: number; updated_at: ISO }
 export interface RefillerInv { id: ID; user_id: ID; product_id: ID; batch_id: ID; qty_on_hand: number; updated_at: ISO }
-export interface ReceiptItem { product_id: ID; batch_id: ID; received_qty: number; accepted_qty: number; damaged_qty: number; unit_cost_paise: number | null }
+export interface ReceiptItem { id?: ID; product_id: ID; batch_id: ID; received_qty: number; accepted_qty: number; damaged_qty: number; unit_cost_paise: number | null }
 export interface Receipt { id: ID; receipt_no: string; warehouse_id: ID; source_name: string; received_at: ISO; status: 'draft' | 'received' | 'cancelled'; received_by: ID; notes: string; created_at: ISO; items: ReceiptItem[] }
 export type AdjReason = 'count_mismatch' | 'damaged' | 'expired' | 'missing' | 'other';
 export interface Adjustment { id: ID; adjustment_no: string; warehouse_id: ID | null; machine_slot_id: ID | null; product_id: ID; batch_id: ID | null; qty_change: number; reason: AdjReason; note: string; status: 'pending' | 'approved' | 'rejected'; requested_by: ID; approved_by: ID | null; created_at: ISO; approved_at: ISO | null }
@@ -73,12 +73,12 @@ export interface RefillTask { id: ID; task_no: string; machine_id: ID; warehouse
 
 export type OrderStatus = 'created' | 'awaiting_payment' | 'paid' | 'dispensing' | 'completed' | 'partially_completed' | 'cancelled' | 'expired' | 'refunded';
 export type ItemStatus = 'pending' | 'dispensed' | 'stuck' | 'unknown' | 'refunded';
-export interface OrderItem { line_no: number; machine_slot_id: ID; product_id: ID; quantity: number; mrp_paise: number; unit_price_paise: number; line_total_paise: number; item_status: ItemStatus; dispensed_qty: number; failed_qty: number; unknown_qty: number; review: 'none' | 'pending' | 'refunded' | 'no_refund'; review_note?: string }
+export interface OrderItem { id?: ID; line_no: number; machine_slot_id: ID; product_id: ID; quantity: number; mrp_paise: number; unit_price_paise: number; line_total_paise: number; item_status: ItemStatus; dispensed_qty: number; failed_qty: number; unknown_qty: number; review: 'none' | 'pending' | 'refunded' | 'no_refund'; review_note?: string }
 export interface PaymentEvent { id: string; event_type: string; signature_valid: boolean; processing_result: 'ok' | 'ignored' | 'error'; received_at: ISO }
 export interface Payment { id: ID; attempt_no: number; razorpay_qr_id: string; razorpay_order_id: string; razorpay_payment_id: string | null; upi_ref: string | null; amount_paise: number; method: 'upi'; status: 'created' | 'pending' | 'captured' | 'failed' | 'expired'; qr_expires_at: ISO; confirmed_at: ISO | null; failure_reason: string | null; reconciliation_status: 'pending' | 'matched' | 'mismatch'; events: PaymentEvent[] }
 export interface DispenseEvent { id: string; line_no: number; unit_no: number; machine_slot_id: ID; batch_id: ID | null; result: 'success' | 'failed' | 'unknown'; error_code: string | null; finished_at: ISO }
 export interface Order { id: ID; order_no: string; machine_id: ID; status: OrderStatus; subtotal_mrp_paise: number; discount_paise: number; total_paise: number; item_count: number; created_at: ISO; paid_at: ISO | null; completed_at: ISO | null; items: OrderItem[]; payments: Payment[]; dispense: DispenseEvent[] }
-export interface Refund { id: ID; refund_no: string; order_id: ID; line_no: number | null; payment_id: ID; razorpay_refund_id: string | null; amount_paise: number; reason: 'stuck' | 'unknown_reviewed' | 'manual' | 'payment_after_expiry'; trigger: 'auto' | 'manual'; status: 'pending' | 'processed' | 'failed'; initiated_by: ID | null; created_at: ISO; processed_at: ISO | null; failure_reason: string | null }
+export interface Refund { id: ID; refund_no: string; order_id: ID; line_no: number | null; order_item_id?: ID | null; payment_id: ID; razorpay_refund_id: string | null; amount_paise: number; reason: 'stuck' | 'unknown_reviewed' | 'manual' | 'payment_after_expiry'; trigger: 'auto' | 'manual'; status: 'pending' | 'processed' | 'failed'; initiated_by: ID | null; created_at: ISO; processed_at: ISO | null; failure_reason: string | null }
 
 export type AlertType = 'machine_offline' | 'slot_blocked' | 'low_stock' | 'expiry_near' | 'temperature' | 'payment_mismatch' | 'refund_failed' | 'unknown_dispense';
 export type Severity = 'info' | 'warning' | 'critical';

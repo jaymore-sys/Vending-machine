@@ -150,7 +150,8 @@ export function TaskDrawer({ task, onClose, readOnly }: { task: RefillTask | nul
   useEffect(() => { setRows({}); }, [task?.id, task?.status]);
   const x = task ?? keep; if (!x) return null;
   const m = L.machine(x.machine_id), u = L.user(x.assigned_to);
-  const editIssue = !readOnly && x.status === 'planned' && can('refill.issue'), editLoad = !readOnly && x.status === 'in_progress' && can('refill.load');
+  // the API issues the planned quantities (no per-item override), so issue quantities are shown, not edited
+  const editIssue = false, editLoad = !readOnly && x.status === 'in_progress' && can('refill.load');
   const val = (it: RefillItem, k: keyof RefillItem) => (rows[it.id]?.[k] ?? it[k]) as number;
   const set = (it: RefillItem, k: keyof RefillItem, v: number, el?: Element | null) => { setRows(r => ({ ...r, [it.id]: { ...r[it.id], [k]: Math.max(0, v) } })); if (el) flash(el.closest('td') as HTMLElement); };
   const bal = (it: RefillItem) => val(it, 'issued_qty') - val(it, 'loaded_qty') - val(it, 'returned_qty') - val(it, 'damaged_qty') - val(it, 'missing_qty');
