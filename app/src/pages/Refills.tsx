@@ -2,9 +2,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Plus, LayoutGrid, List, CalendarDays, ChevronLeft, ChevronRight, PackageOpen, Play, CheckCheck, Ban, Save, Truck, Cpu, Smartphone, Package, TriangleAlert, History } from 'lucide-react';
 import { useApp, useData, useAction } from '../state/app';
-import { listRefills, suggestRefill, createRefill, issueRefill, startRefill, recordLoading, completeRefill, cancelRefill, refillBalanced, refillerStock, listMachines, machineScope, all, can, L, me } from '../data/api';
+import { listRefills, suggestRefill, createRefill, issueRefill, startRefill, recordLoading, completeRefill, cancelRefill, refillBalanced, refillerStock, refillPeople, listMachines, machineScope, all, can, L, me } from '../data/api';
 import type { RefillTask, RefillItem, RefillStatus } from '../data/types';
-import { PageHeader, Tabs, FilterBar, Card, Kpi, useGo, useQueryState, Link } from '../components/layout';
+import { PageHeader, Tabs, FilterBar, Card, Kpi, useGo, useQueryState, Link, roleName } from '../components/layout';
 import { Button, Status, Pill, Empty, Segmented, Avatar, Checkbox, KV, Switch, Thumb, label } from "../components/ui";
 import { SearchInput, Combobox, Field, Input, Select, DateRangePicker, presetRange, type RangeState } from '../components/forms';
 import { Modal, Drawer } from '../components/overlays';
@@ -52,7 +52,7 @@ export function RefillTasks() {
     <FilterBar>
       <SearchInput value={q} onChange={setQ} placeholder="Task no or machine" />
       <DateRangePicker value={rs} onChange={setRs} />
-      {user?.role !== 'refiller' && <div style={{ width: 190 }}><Combobox value={f.refiller} onChange={v => setF({ ...f, refiller: v })} options={[{ value: 0, label: 'All refillers' }, ...all.users().filter(u => u.role === 'refiller').map(u => ({ value: u.id, label: u.full_name, sub: u.refiller_code }))]} /></div>}
+      {user?.role !== 'refiller' && <div style={{ width: 190 }}><Combobox value={f.refiller} onChange={v => setF({ ...f, refiller: v })} options={[{ value: 0, label: 'All refillers' }, ...refillPeople().map(u => ({ value: u.id, label: u.full_name, sub: u.refiller_code }))]} /></div>}
       <div style={{ width: 170 }}><Combobox value={f.machine} onChange={v => setF({ ...f, machine: v })} options={[{ value: 0, label: 'All machines' }, ...machineScope().map(m => ({ value: m.id, label: m.machine_code, sub: m.name }))]} /></div>
       <Select className="select--sm" style={{ width: 130 }} value={f.type} onChange={e => setF({ ...f, type: e.target.value })} aria-label="Type"><option value="">Any type</option><option value="scheduled">Scheduled</option><option value="urgent">Urgent</option></Select>
       <Select className="select--sm" style={{ width: 140 }} value={f.source} onChange={e => setF({ ...f, source: e.target.value })} aria-label="Source"><option value="">Any source</option><option value="dashboard">Dashboard</option><option value="machine">Machine</option></Select>
@@ -125,14 +125,14 @@ function CreateTask({ open, onClose, onCreated }: { open: boolean; onClose: () =
   useEffect(() => { if (!open) return; const m = machineQ ? L.machineByCode(machineQ) : null; setMid(m?.id ?? null); setWho(user?.role === 'refiller' ? user.id : null); setType(m && machineQ ? 'urgent' : 'scheduled'); const d = new Date(Date.now() + 2 * 36e5); d.setMinutes(0); setWhen(new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16)); setErr({}); }, [open]);
   useEffect(() => { setItems(mid ? suggestRefill(mid).map(x => ({ slot_id: x.slot.id, qty: x.qty, on: true })) : []); }, [mid]);
   const m = mid ? L.machine(mid) : null;
-  const refillers = all.users().filter(u => u.role === 'refiller' && u.status === 'active').sort((a, b) => Number(!!m && b.machine_ids.includes(m.id)) - Number(!!m && a.machine_ids.includes(m.id)));
+  const refillers = refillPeople().sort((a, b) => Number(!!m && b.machine_ids.includes(m.id)) - Number(!!m && a.machine_ids.includes(m.id)));
   const save = async () => { const e: Record<string, string> = {}; if (!mid) e.machine = 'Choose a machine.'; if (!who) e.who = 'Choose a refiller.'; if (!when) e.when = 'Pick a date and time.'; if (!items.some(i => i.on && i.qty > 0)) e.items = 'Add at least one slot with a quantity.'; setErr(e); if (Object.keys(e).length) { shake(document.querySelector('.modal')); return; } const x = await run(() => createRefill({ machine_id: mid!, assigned_to: who!, type, scheduled_for: new Date(when).toISOString(), items: items.filter(i => i.on && i.qty > 0).map(i => ({ slot_id: i.slot_id, qty: i.qty })) }), tk => `${tk.task_no} planned for ${L.user(tk.assigned_to)?.full_name}`); if (x) onCreated(x); };
   return <Modal open={open} onClose={onClose} size="xl" title="Create refill task" sub="Items are suggested from slots below 60% — edit quantities or untick slots." foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>Create task</Button></>}>
     <div className="form">
       <div className="form__grid form__grid--3">
         <Field label="Machine" required error={err.machine}><Combobox value={mid} invalid={!!err.machine} onChange={setMid} options={machineScope().filter(x => x.status !== 'retired').map(x => ({ value: x.id, label: x.machine_code, sub: x.name }))} placeholder="Choose machine" /></Field>
         <Field label="Warehouse"><Input value={m ? `${L.warehouse(m.warehouse_id).name} (${L.warehouse(m.warehouse_id).code})` : '—'} disabled /></Field>
-        <Field label="Refiller" required error={err.who}><Combobox value={who} invalid={!!err.who} onChange={setWho} options={refillers.map(u => ({ value: u.id, label: u.full_name, sub: `${u.refiller_code}${m && u.machine_ids.includes(m.id) ? ' · assigned here' : ''}` }))} placeholder="Choose refiller" /></Field>
+        <Field label="Refiller" required hint="Refillers, or anyone whose role can load machines" error={err.who}><Combobox value={who} invalid={!!err.who} onChange={setWho} options={refillers.map(u => ({ value: u.id, label: u.full_name, sub: `${u.refiller_code ?? roleName(u.role)}${m && u.machine_ids.includes(m.id) ? ' · assigned here' : ''}` }))} placeholder="Choose refiller" /></Field>
         <Field label="Type"><Segmented label="Type" full value={type} onChange={setType} options={[{ value: 'scheduled', label: 'Scheduled' }, { value: 'urgent', label: 'Urgent' }]} /></Field>
         <Field label="Scheduled for" required error={err.when}><Input type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} /></Field>
       </div>
@@ -198,7 +198,7 @@ export function RefillHistory() {
       <DateRangePicker value={rs} onChange={setRs} />
       <span className="inwrap search-in"><input className="input input--sm" placeholder="Machine code or serial" aria-label="Machine code or serial" value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && setQ(draft)} style={{ paddingLeft: 12 }} /></span>
       <Button size="sm" variant="primary" onClick={() => setQ(draft)}>Search</Button><Button size="sm" variant="ghost" onClick={() => { setDraft(''); setQ(''); setWho(0); setWh(0); }}>Clear</Button>
-      <div style={{ width: 180 }}><Combobox value={who} onChange={setWho} options={[{ value: 0, label: 'All refillers' }, ...all.users().filter(u => u.role === 'refiller').map(u => ({ value: u.id, label: u.full_name }))]} /></div>
+      <div style={{ width: 180 }}><Combobox value={who} onChange={setWho} options={[{ value: 0, label: 'All refillers' }, ...refillPeople().map(u => ({ value: u.id, label: u.full_name }))]} /></div>
       <div style={{ width: 180 }}><Combobox value={wh} onChange={setWh} options={[{ value: 0, label: 'All warehouses' }, ...all.warehouses().map(w => ({ value: w.id, label: w.name }))]} /></div>
     </FilterBar>
     <Card flush>{tab === 'machines' ? <DataTable id="refill-history" rows={data ? rows : undefined} loading={loading} error={error} onRetry={reload} rowKey={x => x.id} onRowClick={setOpen} defaultSort={['done', 'desc']} empty={<Empty icon={<History size={22} />} title="No refill history for this range" />} cols={[

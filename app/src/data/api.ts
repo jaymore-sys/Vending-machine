@@ -7,7 +7,7 @@ import type * as T from './types';
 import { inr } from '../lib/format';
 import type { AuthScope, AuthUser } from './auth';
 import { API_BASE, authToken } from './auth';
-import { send, reload, pinCache } from './live';
+import { send, reload, pinCache, machineExtras } from './live';
 
 const { MIN, HOUR, DAY } = MS;
 /** The signed-in user from GET /admin/me (real), shaped like the mock User so mock modules keep working. */
@@ -143,7 +143,8 @@ export async function listMachines() {
   return wait(machineScope().map(m => ({ ...m, ...machineStats(m), location: L.location(m.location_id), warehouse: L.warehouse(m.warehouse_id), model: L.model(m.model_id), groups: L.groupsOf(m.id), assigned: db.users.filter(u => u.role !== 'administrator' && u.machine_ids.includes(m.id)).map(u => u.full_name).join(', ') } as MachineRow)));
 }
 export async function getMachine(code: string) {
-  const m = L.machineByCode(code); if (!m || !scopeIds().has(m.id)) return wait(null);
+  const m = L.machineByCode(code); if (!m || !scopeIds().has(m.id)) return null;
+  await machineExtras(m.id).catch(() => { /* the page still shows what loaded */ });
   const slots = db.slots.filter(s => s.machine_id === m.id).map(s => ({ ...s, product: L.product(s.product_id) }));
   const orders = db.orders.filter(o => o.machine_id === m.id);
   const daily = Array.from({ length: 7 }, (_, i) => { const d = TODAY - (6 - i) * DAY; return { day: d, sales: orders.filter(o => isSale(o) && Date.parse(o.created_at) >= d && Date.parse(o.created_at) < d + DAY).reduce((a, o) => a + o.total_paise, 0), orders: 0 }; });
@@ -176,7 +177,7 @@ export async function createMachine(i: MachineInput) {
   }
   const pin = can('machines.pairing') ? await send('POST', `/machines/${m.id}/pairing-code`) : null;
   if (pin) pinCache.set(m.id, { code: pin.pin, expires_at: pin.expires_at });
-  await reload('machines', 'groups', 'warehouses', 'locations', 'models');
+  await reload('machines', 'groups', 'warehouses', 'locations', 'models'); await machineExtras(m.id, true);
   return { machine: L.machine(m.id), pin: db.pairing_codes.find(p => p.machine_id === m.id) ?? null };
 }
 export async function createMachines(n: number, base: Omit<MachineInput, 'name' | 'machine_code' | 'serial_number'>) {
@@ -198,22 +199,22 @@ export async function setMachineStatus(ids: number[], status: T.MachineStatus, r
 /** Part 2: the backend makes an 8-digit PIN, shown once (kept in memory for this browser tab only). */
 export async function generatePin(mid: number) {
   const pin = await send('POST', `/machines/${mid}/pairing-code`); pinCache.set(mid, { code: pin.pin, expires_at: pin.expires_at });
-  await reload('machines'); return db.pairing_codes.find(p => p.machine_id === mid)!;
+  await reload('machines'); await machineExtras(mid, true); return db.pairing_codes.find(p => p.machine_id === mid)!;
 }
 /** Pairing is done by the machine's tablet (POST /machine/pair); the dashboard can't simulate it against the live API. */
 export async function simulatePairing(_mid: number, _code: string): Promise<{ ok: boolean; message: string }> {
   return { ok: false, message: "Type this PIN on the machine's tablet. The dashboard shows it as paired once the tablet has used it." };
 }
-export async function revokeDevice(mid: number) { await send('POST', `/machines/${mid}/device/revoke`); await reload('machines'); return null; }
+export async function revokeDevice(mid: number) { await send('POST', `/machines/${mid}/device/revoke`); await reload('machines'); await machineExtras(mid, true); return null; }
 const CMD_LABEL: Record<T.CommandType, string> = { sync_config: 'Sync config', maintenance_on: 'Maintenance mode', set_temperature: 'Set temperature', restart_app: 'Restart app', upload_logs: 'Upload logs', motor_home: 'Motor home', test_dispense: 'Test dispense' };
 export const commandLabel = (t: T.CommandType) => CMD_LABEL[t];
 /** Simulated command lifecycle (D7): pending → delivered → done/failed. */
 /** Part 5: queued on the server; the machine collects it once it connects (until then it stays "pending"). */
 export async function issueCommand(mid: number, type: T.CommandType, payload: Record<string, unknown> = {}) {
-  if (type === 'sync_config') { await send('POST', `/machines/${mid}/config/publish`, {}); await reload('machines'); return db.commands.find(c => c.machine_id === mid)!; }
+  if (type === 'sync_config') { await send('POST', `/machines/${mid}/config/publish`, {}); await reload('machines'); await machineExtras(mid, true); return db.commands.find(c => c.machine_id === mid)!; }
   const p = type === 'set_temperature' ? { temperature_c: payload.target_c ?? payload.temperature_c } : type === 'test_dispense' ? { machine_slot_id: payload.slot_id ?? payload.machine_slot_id } : undefined;
   const c = await send('POST', `/machines/${mid}/commands`, p ? { command_type: type, payload: p } : { command_type: type });
-  await reload('machines'); return db.commands.find(x => x.id === String(c.id)) ?? db.commands.find(x => x.machine_id === mid)!;
+  await reload('machines'); await machineExtras(mid, true); return db.commands.find(x => x.id === String(c.id)) ?? db.commands.find(x => x.machine_id === mid)!;
 }
 export async function issueServiceCode(mid: number, purpose: T.ServiceCode['purpose'], userId: number | null) {
   const mins = Number(all.setting('service_code_expiry_minutes') ?? 120);
@@ -287,6 +288,7 @@ export async function liveInventoryUpdate(mid: number, target: Record<number, nu
 // ---------- machine activities (P06): audit + status changes + commands, newest first ----------
 export interface Activity { id: string; at: string; machine_id: number; title: string; description: string; actor: string; platform: 'dashboard' | 'machine app'; type: 'change' | 'status' | 'command' | 'error' }
 export async function listMachineActivity() {
+  await Promise.all(machineScope().map(m => machineExtras(m.id).catch(() => {})));
   const ids = scopeIds(); const out: Activity[] = []; const byCode = new Map(db.machines.map(m => [m.machine_code, m.id]));
   for (const a of db.audit) { const mid = byCode.get(a.entity_id.split('/')[0]); if (mid && ids.has(mid)) out.push({ id: `a${a.id}`, at: a.created_at, machine_id: mid, title: a.action.replace(/[._]/g, ' ').replace(/^\w/, c => c.toUpperCase()), description: [a.entity_id.includes('/') ? `Slot ${a.entity_id.split('/')[1]}` : '', a.reason ?? '', a.new_values ? Object.entries(a.new_values).map(([k, v]) => `${k}: ${v}`).join(', ') : ''].filter(Boolean).join(' · '), actor: L.user(a.actor_user_id)?.full_name ?? 'System', platform: 'dashboard', type: 'change' }); }
   for (const h of db.status_history.slice(-1500)) if (ids.has(h.machine_id)) out.push({ id: `h${h.id}`, at: h.started_at, machine_id: h.machine_id, title: `Went ${h.status.replace('_', ' ')}`, description: h.reason, actor: 'Machine', platform: 'machine app', type: 'status' });
@@ -453,6 +455,7 @@ export const REPORTS: ReportTemplate[] = [
   ...RT('Out of stock', [['out-of-stock-log', 'Out of stock log', 'Slots that ran empty.', undefined, ['machines']], ['product-out-of-stock', 'Product out of stock', 'Products that ran out, by machine count.', undefined, ['machines']]]),
 ];
 export async function runReport(id: string, f: { range: Range; machineIds: number[]; payment: string; userId: number | null }) {
+  if (id.startsWith('machine-movement') || id === 'machine-data-usage') await Promise.all(machineScope().map(m => machineExtras(m.id).catch(() => {})));
   const ids = f.machineIds.length ? new Set(f.machineIds) : scopeIds();
   const os = db.orders.filter(o => ids.has(o.machine_id) && Date.parse(o.created_at) >= f.range.from && Date.parse(o.created_at) <= f.range.to && isSale(o));
   let cols: string[] = [], rows: (string | number)[][] = [];
@@ -510,6 +513,8 @@ export async function resetUserPassword(id: number) { const r = await send('POST
 export async function revokeSession(id: string) { const s = db.sessions.find(x => x.id === id)!; await send('DELETE', s.user_id === session.userId ? `/me/sessions/${id}` : `/users/${s.user_id}/sessions/${id}`); await reload('users'); return true; }
 export const sessionsOf = (uid: number) => db.sessions.filter(s => s.user_id === uid);
 export async function setRolePermissions(role: T.RoleCode, perms: string[]) { const r = db.roles.find(x => x.code === role)!; await send('PUT', `/roles/${r.id}/permissions`, { permissions: perms }); await reload('roles'); return true; }
+/** People who can be given a refill task: active users whose role has refills.perform (Refillers, and by default Administrators). */
+export const refillPeople = () => db.users.filter(u => u.status === 'active' && (db.role_permissions[u.role] ?? []).includes('refills.perform'));
 export const rolePerms = (r: T.RoleCode) => db.role_permissions[r];
 export const permissions = () => db.permissions;
 

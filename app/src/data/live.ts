@@ -48,6 +48,26 @@ const order = (o: J): T.Order => ({ id: o.id, order_no: o.order_no, machine_id: 
 const refund = (r: J): T.Refund => ({ id: r.id, refund_no: r.refund_no ?? `RF-${String(r.id).padStart(6, '0')}`, order_id: r.order_id, line_no: r.line_no ?? null, order_item_id: r.order_item_id ?? null, payment_id: r.payment_id, razorpay_refund_id: r.razorpay_refund_id ?? null, amount_paise: r.amount_paise, reason: r.reason, trigger: r.initiated_by ? 'manual' : 'auto', status: r.status, initiated_by: r.initiated_by ?? null, created_at: r.created_at, processed_at: r.processed_at ?? null, failure_reason: r.failure_reason ?? null });
 
 // ---------- loaders: each fills its collections; a 403 (role lacks the view permission) leaves them empty ----------
+/** One machine's pairing, config versions, commands and status history: fetched when its page (or a screen that needs
+ *  them) opens, once per load of the machines; a change to the machine reloads them. */
+const extras = new Map<number, Promise<void>>();
+const without = <X extends { machine_id: number }>(xs: X[], mid: number) => xs.filter(x => x.machine_id !== mid);
+export function machineExtras(mid: number, fresh = false): Promise<void> {
+  if (fresh) extras.delete(mid);
+  let p = extras.get(mid);
+  if (!p) {
+    p = Promise.all([A(`/machines/${mid}/pairing`), list(`/machines/${mid}/config/versions`), list(`/machines/${mid}/commands`), list(`/machines/${mid}/status-history`)]).then(([pairing, versions, commands, history]) => {
+      db.devices = [...without(db.devices, mid), ...(pairing.device ? [{ ...pairing.device, machine_id: mid, status: 'active', revoked_at: null }] : [])];
+      const pin = pairing.pending_pin, cached = pinCache.get(mid);
+      db.pairing_codes = [...without(db.pairing_codes, mid), ...(pin ? [{ id: mid, machine_id: mid, code: cached && cached.expires_at === pin.expires_at ? cached.code : '', created_by: 0, created_at: pin.created_at, expires_at: pin.expires_at, used_at: null, failed_attempts: 0, status: 'active' as const }] : [])];
+      db.config_versions = [...without(db.config_versions, mid), ...versions.map((v: J) => ({ id: v.id ?? v.version, machine_id: mid, version_no: v.version ?? v.version_no, changed_by: v.changed_by ?? 0, changed_by_name: v.changed_by_name, change_note: str(v.change_note), created_at: v.created_at, acknowledged_at: v.acknowledged_at, slot_count: v.slot_count ?? 0 }))];
+      db.commands = [...without(db.commands, mid), ...commands.map((c: J) => ({ id: String(c.id), machine_id: mid, command_type: c.command_type, payload: c.payload ?? {}, status: c.status, issued_by: c.issued_by ?? 0, issued_at: c.issued_at ?? c.created_at, delivered_at: c.delivered_at ?? null, completed_at: c.completed_at ?? null, result: c.result ?? null }))];
+      db.status_history = [...without(db.status_history, mid), ...history.map((h: J, k: number) => ({ id: h.id ?? mid * 1e5 + k, machine_id: mid, status: h.status, reason: str(h.reason), started_at: h.started_at, ended_at: h.ended_at }))];
+    }, (e: unknown) => { extras.delete(mid); throw e; });
+    extras.set(mid, p);
+  }
+  return p;
+}
 /** PINs made in this tab (Part 2 shows each PIN once; the server never returns it again). */
 export const pinCache = new Map<number, { code: string; expires_at: string }>();
 const batchSeen = (b: J) => { if (b.batch_id && !db.batches.some(x => x.id === b.batch_id)) db.batches.push({ id: b.batch_id, product_id: b.product_id, batch_no: b.batch_no, mfg_date: str(b.mfg_date), expiry_date: str(b.expiry_date) }); };
@@ -63,19 +83,12 @@ const LOADERS: Record<string, (need: Need) => Promise<void>> = {
   locations: async () => { db.locations = (await list('/locations')).map(location); },
   groups: async () => { db.groups = (await list('/machine-groups')).map((g: J) => ({ id: g.id, name: g.name, description: str(g.description), machine_ids: g.machine_ids ?? [], created_at: g.created_at })); },
   models: async () => { db.models = (await each(await list('/machine-models'), m => A(`/machine-models/${m.id}`))).map(model); },
-  machines: async () => {   // ponytail: 6 calls per machine at sign-in; fine for the pilot fleet, load per machine page past ~50 machines
+  machines: async () => {   // list + detail + slots per machine; the rest of a machine's page loads when it opens (machineExtras)
     const ms = await each(await list('/machines'), m => A(`/machines/${m.id}`));
-    const per = await each(ms, async m => {
-      const [slots, pairing, versions, commands, history] = await Promise.all([A(`/machines/${m.id}/slots`), A(`/machines/${m.id}/pairing`), list(`/machines/${m.id}/config/versions`), list(`/machines/${m.id}/commands`), list(`/machines/${m.id}/status-history`)]);
-      return { m, slots, pairing, versions, commands, history };
-    });
+    const slots = await each(ms, m => A(`/machines/${m.id}/slots`));
     db.machines = ms.map(machine);   // machines and their slots change together, so a screen never mixes old and new
-    db.slots = per.flatMap(x => x.slots.data.map(slot(x.m.id)));
-    db.devices = per.filter(x => x.pairing.device).map(x => ({ ...x.pairing.device, machine_id: x.m.id, status: 'active', revoked_at: null }));
-    db.pairing_codes = per.filter(x => x.pairing.pending_pin).map(x => ({ id: x.m.id, machine_id: x.m.id, code: pinCache.get(x.m.id)?.expires_at === x.pairing.pending_pin.expires_at ? pinCache.get(x.m.id)!.code : '', created_by: 0, created_at: x.pairing.pending_pin.created_at, expires_at: x.pairing.pending_pin.expires_at, used_at: null, failed_attempts: 0, status: 'active' }));
-    db.config_versions = per.flatMap(x => x.versions.map((v: J) => ({ id: v.id ?? v.version, machine_id: x.m.id, version_no: v.version ?? v.version_no, changed_by: v.changed_by ?? 0, changed_by_name: v.changed_by_name, change_note: str(v.change_note), created_at: v.created_at, acknowledged_at: v.acknowledged_at, slot_count: v.slot_count ?? 0 })));
-    db.commands = per.flatMap(x => x.commands.map((c: J) => ({ id: String(c.id), machine_id: x.m.id, command_type: c.command_type, payload: c.payload ?? {}, status: c.status, issued_by: c.issued_by ?? 0, issued_at: c.issued_at ?? c.created_at, delivered_at: c.delivered_at ?? null, completed_at: c.completed_at ?? null, result: c.result ?? null })));
-    db.status_history = per.flatMap(x => x.history.map((h: J, k: number) => ({ id: h.id ?? k, machine_id: x.m.id, status: h.status, reason: str(h.reason), started_at: h.started_at, ended_at: h.ended_at })));
+    db.slots = ms.flatMap((m, i) => slots[i].data.map(slot(m.id)));
+    extras.clear();
   },
   brands: async () => { db.brands = (await list('/brands')).map((b: J) => ({ id: b.id, name: b.name, status: b.status })); },
   categories: async () => { db.categories = (await list('/categories')).map((c: J) => ({ id: c.id, name: c.name, sort_order: c.sort_order, status: c.status })); },
