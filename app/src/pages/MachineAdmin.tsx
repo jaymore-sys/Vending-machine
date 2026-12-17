@@ -1,7 +1,7 @@
 // P06 Machine activities, P07 Groups, P08 Locations, P09 Models & layouts.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Plus, Pencil, Boxes, MapPin, LayoutGrid, Activity as ActIcon, Cpu } from 'lucide-react';
-import { useData, useAction } from '../state/app';
+import { Download, Plus, Pencil, Boxes, MapPin, LayoutGrid, Activity as ActIcon, Cpu, Upload } from 'lucide-react';
+import { useData, useAction, useApp } from '../state/app';
 import { listMachineActivity, listMachines, saveGroup, saveModel, all, L, machineScope, type Activity, type MachineRow } from '../data/api';
 import type { MachineGroup, MachineModel, LayoutSlot, Location } from '../data/types';
 import { PageHeader, FilterBar, Card, useGo, Link, useQueryState } from '../components/layout';
@@ -116,35 +116,82 @@ export function Models() {
     <ModelDrawer m={edit} inUse={edit && edit !== 'new' ? used(edit) : 0} onClose={() => setEdit(null)} />
   </>;
 }
+// Layout rules (API Part 3 update, 16 Dec 2026): slot_no is the motor number on the board (1 … total_slot_positions).
+// Motors are numbered tray by tray: tray t, position i → (t − 1) × motorsPerTray + i. A double-coil slot runs two motors
+// together and is listed by its first motor (1, 3, 5 …); the second motor is not listed. Slot names (A1, A2 …) follow
+// the order of motors inside each tray.
+const trayLetter = (t: number) => String.fromCharCode(64 + t);
+const perOf = (total: number, trays: number, layout: LayoutSlot[]) => (trays && total % trays === 0 ? total / trays : Math.max(1, ...layout.map(s => s.slot_no - (s.tray_no - 1) * Math.ceil(total / Math.max(trays, 1)))));
+const doublesOf = (layout: LayoutSlot[], per: number) => new Set([...new Set(layout.map(s => s.tray_no))].filter(t => { const own = layout.filter(s => s.tray_no === t); return own.length > 0 && own.length <= Math.ceil(per / 2) && own.every(s => (s.slot_no - (t - 1) * per - 1) % 2 === 0); }));
+function buildLayout(trays: number, per: number, doubles: Set<number>, prev: LayoutSlot[] = []): LayoutSlot[] {
+  const out: LayoutSlot[] = [];
+  for (let t = 1; t <= trays; t++) for (let i = 0; i < per; i += doubles.has(t) ? 2 : 1) {
+    const slot_no = (t - 1) * per + i + 1;
+    out.push(prev.find(p => p.slot_no === slot_no && p.tray_no === t) ?? { tray_no: t, slot_no, slot_type: 'spring', default_capacity: 10, is_usable: true });
+  }
+  return out;
+}
+/** Reads a layout file such as Base_Model_Layout.json: {"slots": [{tray_no, slot_no, slot_type, default_capacity, is_usable?}]}. */
+function parseLayout(text: string): { layout: LayoutSlot[]; trays: number; total: number } {
+  const j = JSON.parse(text); const rows: unknown = Array.isArray(j) ? j : j?.slots;
+  if (!Array.isArray(rows) || !rows.length) throw new Error('The file has no "slots" list.');
+  const layout = rows.map((r: Record<string, unknown>, k: number) => {
+    const tray_no = Number(r.tray_no), slot_no = Number(r.slot_no), cap = Number(r.default_capacity ?? 10);
+    if (!Number.isInteger(tray_no) || tray_no < 1 || !Number.isInteger(slot_no) || slot_no < 1) throw new Error(`Row ${k + 1}: tray_no and slot_no must be whole numbers from 1.`);
+    return { tray_no, slot_no, slot_type: r.slot_type === 'belt' ? 'belt' : 'spring', default_capacity: Number.isFinite(cap) && cap > 0 ? cap : 10, is_usable: r.is_usable !== false } as LayoutSlot;
+  }).sort((a, b) => a.slot_no - b.slot_no);
+  const dup = layout.find((s, i) => layout.findIndex(x => x.slot_no === s.slot_no) !== i); if (dup) throw new Error(`Motor ${dup.slot_no} is used twice.`);
+  const trays = Math.max(...layout.map(s => s.tray_no)), maxMotor = Math.max(...layout.map(s => s.slot_no));
+  return { layout, trays, total: Math.ceil(maxMotor / trays) * trays };
+}
 function ModelDrawer({ m, inUse, onClose }: { m: MachineModel | 'new' | null; inUse: number; onClose: () => void }) {
-  const run = useAction(); const blank: Omit<MachineModel, 'id'> = { name: '', manufacturer: '', board_type: '', tray_count: 5, total_slot_positions: 40, notes: '', status: 'active', layout: [] };
-  const [v, setV] = useState(blank); const [perTray, setPerTray] = useState(8); const [err, setErr] = useState<Record<string, string>>({});
-  const gen = (trays: number, per: number, prev: LayoutSlot[] = []): LayoutSlot[] => Array.from({ length: trays * per }, (_, i) => { const tray = Math.floor(i / per) + 1, slot_no = (tray - 1) * 8 + (i % per) + 1; return prev.find(p => p.slot_no === slot_no) ?? { tray_no: tray, slot_no, slot_type: 'spring', default_capacity: 10, is_usable: true }; });
-  useEffect(() => { if (!m) return; const x = m === 'new' ? { ...blank, layout: gen(5, 8) } : { ...m, layout: m.layout.map(s => ({ ...s })) }; setV(x); setPerTray(m === 'new' ? 8 : Math.max(...x.layout.map(s => ((s.slot_no - 1) % 8) + 1))); setErr({}); }, [m]);
-  const setL = (i: number, p: Partial<LayoutSlot>) => setV(s => ({ ...s, layout: s.layout.map((x, j) => (j === i ? { ...x, ...p } : x)) }));
-  const reshape = (trays: number, per: number) => setV(s => ({ ...s, tray_count: trays, layout: gen(trays, per, s.layout), total_slot_positions: trays * per }));
-  const save = async () => { const e: Record<string, string> = {}; if (!v.name.trim()) e.name = 'Enter a model name.'; if (!v.manufacturer.trim()) e.manufacturer = 'Enter the manufacturer.'; setErr(e); if (Object.keys(e).length) return; if (await run(() => saveModel({ ...v, ...(m !== 'new' && m ? { id: m.id } : {}), total_slot_positions: v.layout.length }), 'Model saved')) onClose(); };
-  const trays = [...new Set(v.layout.map(s => s.tray_no))];
-  return <Drawer wide open={!!m} onClose={onClose} title={m === 'new' ? 'New model' : v.name} sub={inUse ? `${plural(inUse, 'machines')} use this model — layout changes apply to new machines only` : 'Layout editor'} foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>Save model</Button></>}>
+  const run = useAction(); const { toast } = useApp(); const file = useRef<HTMLInputElement>(null);
+  const blank: Omit<MachineModel, 'id'> = { name: '', manufacturer: '', board_type: '', tray_count: 6, total_slot_positions: 60, notes: '', status: 'active', layout: [] };
+  const [v, setV] = useState(blank); const [per, setPer] = useState(10); const [doubles, setDoubles] = useState<Set<number>>(new Set()); const [err, setErr] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!m) return;
+    if (m === 'new') { setV({ ...blank, layout: buildLayout(6, 10, new Set()) }); setPer(10); setDoubles(new Set()); }
+    else { const p = perOf(m.total_slot_positions, m.tray_count, m.layout); setV({ ...m, layout: m.layout.map(s => ({ ...s })) }); setPer(p); setDoubles(doublesOf(m.layout, p)); }
+    setErr({});
+  }, [m]);
+  const setL = (slot_no: number, p: Partial<LayoutSlot>) => setV(s => ({ ...s, layout: s.layout.map(x => (x.slot_no === slot_no ? { ...x, ...p } : x)) }));
+  const reshape = (trays: number, p: number, d: Set<number>) => { setPer(p); setDoubles(d); setV(s => ({ ...s, tray_count: trays, total_slot_positions: trays * p, layout: buildLayout(trays, p, d, s.layout) })); };
+  const toggleDouble = (t: number, on: boolean) => { const d = new Set(doubles); if (on) d.add(t); else d.delete(t); reshape(v.tray_count, per, d); };
+  const importFile = async (f: File | undefined) => {
+    if (!f) return;
+    try { const x = parseLayout(await f.text()); const p = x.total / x.trays; setV(s => ({ ...s, tray_count: x.trays, total_slot_positions: x.total, layout: x.layout })); setPer(p); setDoubles(doublesOf(x.layout, p)); toast(`Layout loaded: ${x.layout.length} slots on ${x.total} motors in ${x.trays} trays`); }
+    catch (e) { toast(`Can't read this layout: ${(e as Error).message}`, { tone: 'bad' }); }
+    if (file.current) file.current.value = '';
+  };
+  const save = async () => {
+    const e: Record<string, string> = {}; if (!v.name.trim()) e.name = 'Enter a model name.'; setErr(e); if (Object.keys(e).length) return;
+    if (await run(() => saveModel({ ...v, ...(m !== 'new' && m ? { id: m.id } : {}), total_slot_positions: v.tray_count * per }), 'Model saved')) onClose();
+  };
+  const trays = Array.from({ length: v.tray_count }, (_, i) => i + 1);
+  return <Drawer wide open={!!m} onClose={onClose} title={m === 'new' ? 'New model' : v.name} sub={inUse ? `${plural(inUse, 'machines')} use this model. Layout changes apply to machines created from now on.` : 'Layout editor · slot numbers are motor numbers on the board'} foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>Save model</Button></>}>
     <div className="stack">
       <div className="form__grid">
         <Field label="Name" required error={err.name}><Input value={v.name} invalid={!!err.name} onChange={e => setV({ ...v, name: e.target.value })} /></Field>
-        <Field label="Manufacturer" required error={err.manufacturer}><Input value={v.manufacturer} invalid={!!err.manufacturer} onChange={e => setV({ ...v, manufacturer: e.target.value })} /></Field>
+        <Field label="Manufacturer"><Input value={v.manufacturer} onChange={e => setV({ ...v, manufacturer: e.target.value })} /></Field>
         <Field label="Board type"><Input value={v.board_type} onChange={e => setV({ ...v, board_type: e.target.value })} /></Field>
-        
-        <Field label="Trays"><Stepper value={v.tray_count} onChange={x => reshape(x, perTray)} min={1} max={8} label="Trays" /></Field>
-        <Field label="Slots per tray"><Stepper value={perTray} onChange={x => { setPerTray(x); reshape(v.tray_count, x); }} min={1} max={8} label="Slots per tray" /></Field>
+        <Field label="Trays"><Stepper value={v.tray_count} onChange={x => reshape(x, per, new Set([...doubles].filter(t => t <= x)))} min={1} max={26} label="Trays" /></Field>
+        <Field label="Motors per tray" hint={`${v.tray_count * per} motors on the board`}><Stepper value={per} onChange={x => reshape(v.tray_count, x, doubles)} min={1} max={20} label="Motors per tray" /></Field>
         <Field label="Status"><Select value={v.status} onChange={e => setV({ ...v, status: e.target.value as 'active' })}><option value="active">Active</option><option value="inactive">Inactive</option></Select></Field>
-        <Field label="Notes"><Input value={v.notes} onChange={e => setV({ ...v, notes: e.target.value })} /></Field>
+        <Field label="Notes" full><Input value={v.notes} onChange={e => setV({ ...v, notes: e.target.value })} /></Field>
       </div>
-      <b>Layout · {v.layout.filter(s => s.is_usable).length} usable of {v.layout.length}</b>
-      <div className="slotgrid">{trays.map(tr => <div key={tr} className="tray"><div className="tray__head"><span>Tray {tr}</span></div><div className="tray__slots">{v.layout.map((s, i) => s.tray_no !== tr ? null : <div key={s.slot_no} className={`slot${s.is_usable ? '' : ' is-empty-slot'}`}>
-        <span className="slot__code">{tr * 10 + ((s.slot_no - 1) % 8) + 1}</span>
-        <Select className="select--sm" value={s.slot_type} onChange={e => setL(i, { slot_type: e.target.value as 'spring' })} aria-label="Slot type"><option value="spring">Spring</option><option value="belt">Belt</option></Select>
-        <Stepper value={s.default_capacity} onChange={x => setL(i, { default_capacity: x })} min={1} max={30} label="Default capacity" />
-        <label className="row" style={{ fontSize: 12, gap: 6 }}><Switch checked={s.is_usable} onChange={x => setL(i, { is_usable: x })} label="Usable" />Usable</label>
-      </div>)}</div></div>)}</div>
-      <p className="muted" style={{ fontSize: 12 }}>Turn “Usable” off for the second half of a double-width position.</p>
+      <div className="row row--between row--wrap">
+        <b>Layout · {v.layout.filter(s => s.is_usable).length} slots on {v.tray_count * per} motors</b>
+        <span className="row"><input ref={file} type="file" accept="application/json,.json" hidden onChange={e => importFile(e.target.files?.[0])} /><Button size="sm" icon={<Upload size={15} />} onClick={() => file.current?.click()}>Import layout (JSON)</Button></span>
+      </div>
+      <div className="slotgrid">{trays.map(tr => { let n = 0; return <div key={tr} className="tray">
+        <div className="tray__head"><span>Tray {trayLetter(tr)} ({tr})</span><label className="row" style={{ gap: 6 }}><Switch checked={doubles.has(tr)} onChange={x => toggleDouble(tr, x)} label={`Tray ${trayLetter(tr)} double coil`} />Double coil</label></div>
+        <div className="tray__slots">{v.layout.filter(s => s.tray_no === tr).map(s => { if (s.is_usable) n++; return <div key={s.slot_no} className={`slot${s.is_usable ? '' : ' is-empty-slot'}`}>
+          <span className="slot__code">{s.is_usable ? `${trayLetter(tr)}${n}` : '—'}</span><small className="muted">motor {s.slot_no}{doubles.has(tr) ? `+${s.slot_no + 1}` : ''}</small>
+          <Select className="select--sm" value={s.slot_type} onChange={e => setL(s.slot_no, { slot_type: e.target.value as 'spring' })} aria-label={`Slot type, motor ${s.slot_no}`}><option value="spring">Spring</option><option value="belt">Belt</option></Select>
+          <Stepper value={s.default_capacity} onChange={x => setL(s.slot_no, { default_capacity: x })} min={1} max={40} label={`Default capacity, motor ${s.slot_no}`} />
+          <label className="row" style={{ fontSize: 12, gap: 6 }}><Switch checked={s.is_usable} onChange={x => setL(s.slot_no, { is_usable: x })} label={`Usable, motor ${s.slot_no}`} />Usable</label>
+        </div>; })}</div></div>; })}</div>
+      <p className="muted" style={{ fontSize: 12 }}>Double coil: two motors run one product together; the slot uses the first motor (1, 3, 5 …). Default capacity is how many items the coil holds; machines copy the layout when they are created, so set it before adding machines.</p>
     </div>
   </Drawer>;
 }

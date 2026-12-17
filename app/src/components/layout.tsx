@@ -81,7 +81,7 @@ const NAV_PERM: [string, string][] = [
   ['/admin/app-updates', 'releases.manage'], ['/admin/settings', 'settings.manage'], ['/admin/audit-log', 'audit.view'],
 ];
 // Screens whose API (Parts 8–9) isn't published yet: still demo data, marked in the top bar.
-const DEMO_PATHS = ['/alerts', '/admin/app-updates', '/admin/settings', '/admin/audit-log', '/reports/generated', '/reports/scheduled'];
+const DEMO_PATHS = ['/admin/app-updates', '/admin/settings', '/admin/audit-log', '/reports/generated', '/reports/scheduled'];
 const isDemoPath = (p: string) => DEMO_PATHS.some(d => p === d || p.startsWith(d + '/'));
 export const navPerm = (to: string) => NAV_PERM.find(([p]) => to === p || to.startsWith(p + '/'))?.[1];
 export const canOpen = (i: NavItem, role: RoleCode) => i.roles.includes(role) && (!navPerm(i.to) || can(navPerm(i.to)!));

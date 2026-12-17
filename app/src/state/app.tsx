@@ -2,7 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { session, startSimulation, toSessionUser, type SessionUser } from '../data/api';
 import * as auth from '../data/auth';
-import { loadAll, liveReady } from '../data/live';
+import { loadAll, liveReady, startPolling, stopPolling } from '../data/live';
 import { clearLive } from '../data/db';
 import { subscribe, dbVersion, setSaveErrorHandler } from '../data/db';
 
@@ -53,6 +53,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => { sessionStorage.removeItem('vt24:user'); let live = true; restoreSession().then(u => { if (live) apply(u); }); return () => { live = false; }; }, [apply]);
   useEffect(() => { if (user) startSimulation(); }, [user]);
+  // alerts, machine status and sales refresh every minute until the API's live-updates channel exists
+  useEffect(() => { if (!user) return; startPolling(); return stopPolling; }, [user?.id]);
   const signIn = useCallback(async (email: string, password: string) => {
     const u = await auth.login(email, password); void loadAll(); restoring = Promise.resolve(u);
     return { user: toSessionUser(u), commit: () => { sessionStorage.removeItem('vt24:wh'); session.warehouseId = null; setWh(null); apply(u); } };

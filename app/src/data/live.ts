@@ -59,13 +59,17 @@ export function machineExtras(mid: number, fresh = false): Promise<void> {
   if (fresh) extras.delete(mid);
   let p = extras.get(mid);
   if (!p) {
-    p = Promise.all([A(`/machines/${mid}/pairing`), list(`/machines/${mid}/config/versions`), list(`/machines/${mid}/commands`), list(`/machines/${mid}/status-history`)]).then(([pairing, versions, commands, history]) => {
+    const may = (x: Promise<J[]>) => x.catch((e: unknown) => { if (e instanceof ApiError && (e.code === 'forbidden' || e.code === 'not_found')) return [] as J[]; throw e; });
+    p = Promise.all([A(`/machines/${mid}/pairing`), list(`/machines/${mid}/config/versions`), list(`/machines/${mid}/commands`), list(`/machines/${mid}/status-history`), may(list(`/machines/${mid}/service-codes`)), may(list(`/machines/${mid}/service-sessions`))]).then(([pairing, versions, commands, history, codes, sessions]) => {
       db.devices = [...without(db.devices, mid), ...(pairing.device ? [{ ...pairing.device, machine_id: mid, status: 'active', revoked_at: null }] : [])];
       const pin = pairing.pending_pin, cached = pinCache.get(mid);
       db.pairing_codes = [...without(db.pairing_codes, mid), ...(pin ? [{ id: mid, machine_id: mid, code: cached && cached.expires_at === pin.expires_at ? cached.code : '', created_by: 0, created_at: pin.created_at, expires_at: pin.expires_at, used_at: null, failed_attempts: 0, status: 'active' as const }] : [])];
       db.config_versions = [...without(db.config_versions, mid), ...versions.map((v: J) => ({ id: v.id ?? v.version, machine_id: mid, version_no: v.version ?? v.version_no, changed_by: v.changed_by ?? 0, changed_by_name: v.changed_by_name, change_note: str(v.change_note), created_at: v.created_at, acknowledged_at: v.acknowledged_at, slot_count: v.slot_count ?? 0 }))];
       db.commands = [...without(db.commands, mid), ...commands.map((c: J) => ({ id: String(c.id), machine_id: mid, command_type: c.command_type, payload: Object.fromEntries(Object.entries(c.payload ?? {}).map(([k, x]) => [k, flat(x)])), status: c.status, issued_by: c.issued_by ?? 0, issued_at: c.issued_at ?? c.created_at, delivered_at: c.delivered_at ?? null, completed_at: c.completed_at ?? null, result: text(c.result) }))];
       db.status_history = [...without(db.status_history, mid), ...history.map((h: J, k: number) => ({ id: h.id ?? mid * 1e5 + k, machine_id: mid, status: h.status, reason: str(h.reason), started_at: h.started_at, ended_at: h.ended_at }))];
+      // Part 8: the code itself is never returned again; one issued in this tab is kept in codeCache
+      db.service_codes = [...without(db.service_codes, mid), ...codes.map((c: J) => ({ id: c.id, machine_id: mid, code: codeCache.get(c.id) ?? '', purpose: c.purpose, issued_to_user_id: c.issued_to_user_id ?? null, issued_by: c.issued_by ?? 0, issued_at: c.issued_at, expires_at: c.expires_at, used_at: c.used_at ?? (c.status === 'used' ? c.issued_at : null), revoked_at: c.revoked_at ?? (c.status === 'revoked' ? c.issued_at : null) }))];
+      db.service_sessions = [...without(db.service_sessions, mid), ...sessions.map((x: J) => ({ id: x.id, machine_id: mid, user_id: x.user_id ?? null, user_name: x.user_name ?? null, login_method: x.login_method, started_at: x.started_at, ended_at: x.ended_at ?? null, end_reason: x.end_reason ?? null, actions: (x.actions ?? []).map((a: J) => (typeof a === 'string' ? a : `${String(a.action ?? a.type ?? '').replace(/_/g, ' ')}${a.at ? ' ' + new Date(a.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : ''}`)) }))];
     }, (e: unknown) => { extras.delete(mid); throw e; });
     extras.set(mid, p);
   }
@@ -73,6 +77,13 @@ export function machineExtras(mid: number, fresh = false): Promise<void> {
 }
 /** PINs made in this tab (Part 2 shows each PIN once; the server never returns it again). */
 export const pinCache = new Map<number, { code: string; expires_at: string }>();
+/** Service codes issued in this tab (Part 8 shows each code once). */
+export const codeCache = new Map<number, string>();
+/** Alerts this browser has opened (read is a per-viewer flag, not stored by the API). */
+const READ_KEY = 'vt24:alerts-read';
+export const readAlerts: Set<number> = (() => { try { return new Set<number>(JSON.parse(localStorage.getItem(READ_KEY) || '[]')); } catch { return new Set<number>(); } })();
+export const markRead = (ids: number[]) => { ids.forEach(i => readAlerts.add(i)); try { localStorage.setItem(READ_KEY, JSON.stringify([...readAlerts].slice(-2000))); } catch { /* storage blocked */ } };
+const orderCache = new Map<number, { updated_at: string; full: J }>();
 const batchSeen = (b: J) => { if (b.batch_id && !db.batches.some(x => x.id === b.batch_id)) db.batches.push({ id: b.batch_id, product_id: b.product_id, batch_no: b.batch_no, mfg_date: str(b.mfg_date), expiry_date: str(b.expiry_date) }); };
 type Need = (k: LiveKey) => Promise<void>;
 const LOADERS: Record<string, (need: Need) => Promise<void>> = {
@@ -115,15 +126,25 @@ const LOADERS: Record<string, (need: Need) => Promise<void>> = {
       return { id: k + 1, user_id: r.user_id, product_id: pid, batch_id: bid, qty_on_hand: r.qty_on_hand, updated_at: '' };
     });
   },
+  alerts: async () => {
+    const may = (x: Promise<J>) => x.catch((e: unknown) => { if (e instanceof ApiError && e.code === 'forbidden') return { data: [] }; throw e; });
+    const [active, resolved, errors] = await Promise.all([list('/alerts?status=active'), may(A('/alerts?status=resolved&limit=200')), may(A('/machine-errors?limit=200'))]);
+    db.alerts = [...active, ...resolved.data].map((a: J) => ({ id: a.id, alert_type: a.alert_type, severity: a.severity, status: a.status, machine_id: a.machine_id, warehouse_id: a.warehouse_id, slot_id: a.slot_id, order_id: a.order_id, title: a.title, details: str(a.details), dedupe_key: str(a.dedupe_key), assigned_to: a.assigned_to, acknowledged_by: a.acknowledged_by, acknowledged_at: a.acknowledged_at, resolved_by: a.resolved_by, resolved_at: a.resolved_at, resolution_note: a.resolution_note, occurrence_count: a.occurrence_count ?? 1, first_seen: a.first_seen, last_seen: a.last_seen, read: a.status !== 'open' || readAlerts.has(a.id) }));
+    db.machine_errors = errors.data.map((e: J) => ({ id: e.id, machine_id: e.machine_id, slot_id: e.slot_id, order_id: e.order_id, error_code: e.error_code, error_message: str(e.error_message), severity: e.severity, occurred_at: e.occurred_at, received_at: e.received_at }));
+  },
   sales: async need => {
-    await Promise.all([need('products'), need('machines')]);   // order lines look up products and slots. ponytail: every order's detail at sign-in; switch to server-side paging and dashboard/summary (Part 9) once machines sell
-    const [orders, refunds] = await Promise.all([list('/orders').then(os => each(os, o => A(`/orders/${o.id}`))), list('/refunds')]);
-    db.orders = orders.map(order); const byNo = new Map(db.orders.map(o => [o.order_no, o.id]));
+    await Promise.all([need('products'), need('machines')]);   // order lines look up products and slots
+    const [rows, refunds] = await Promise.all([list('/orders'), list('/refunds')]);
+    // ponytail: item detail for the newest 200 orders (cached until the order changes); older ones keep their totals only.
+    // Swap for GET /dashboard/summary and per-report queries when Part 9 arrives.
+    const recent = [...rows].sort((a: J, b: J) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 200);
+    await each(recent.filter((o: J) => orderCache.get(o.id)?.updated_at !== o.updated_at), async (o: J) => { orderCache.set(o.id, { updated_at: o.updated_at, full: await A(`/orders/${o.id}`) }); });
+    db.orders = rows.map((o: J) => order(orderCache.get(o.id)?.full ?? { ...o, payments: o.payment_status ? [{ id: -o.id, attempt_no: 1, amount_paise: o.total_paise, status: o.payment_status }] : [] })); const byNo = new Map(db.orders.map(o => [o.order_no, o.id]));
     db.refunds = refunds.map((r: J) => refund({ ...r, order_id: r.order_id ?? byNo.get(r.order_no) }));
   },
 };
-export type LiveKey = 'roles' | 'users' | 'warehouses' | 'locations' | 'groups' | 'models' | 'machines' | 'brands' | 'categories' | 'products' | 'stock' | 'refills' | 'sales';
-const ALL_KEYS: LiveKey[] = ['roles', 'users', 'warehouses', 'locations', 'groups', 'models', 'machines', 'brands', 'categories', 'products', 'stock', 'refills', 'sales'];
+export type LiveKey = 'roles' | 'users' | 'warehouses' | 'locations' | 'groups' | 'models' | 'machines' | 'brands' | 'categories' | 'products' | 'stock' | 'refills' | 'sales' | 'alerts';
+const ALL_KEYS: LiveKey[] = ['roles', 'users', 'warehouses', 'locations', 'groups', 'models', 'machines', 'brands', 'categories', 'products', 'stock', 'refills', 'sales', 'alerts'];
 const loaded = new Set<LiveKey>();
 
 export let lastLoadError: string | null = null;
@@ -144,6 +165,11 @@ let readyP: Promise<void> = Promise.resolve();
 export const liveReady = () => readyP;
 /** Fill the store from the database after sign-in, in the background. Never throws; problems are in lastLoadError. */
 export function loadAll() { loaded.clear(); readyP = run(ALL_KEYS).then(bump); return readyP; }
+/** Until the admin WebSocket (Part 5) arrives: re-read alerts, machine status and sales every minute while the tab is visible
+ *  (the API doc asks for 30–60 s). ponytail: 2 calls per machine each minute; switch to the WebSocket when it is published. */
+let pollTimer = 0;
+export function startPolling(ms = 60_000) { stopPolling(); pollTimer = window.setInterval(() => { if (document.visibilityState === 'visible') void reload('alerts', 'machines', 'sales'); }, ms); }
+export function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = 0; }
 /** Re-read collections after a change, then refresh the screens. */
 export async function reload(...keys: LiveKey[]) { await run(keys); bump(); }
 /** Run a change, then re-read what it touched. */

@@ -12,7 +12,7 @@ import { Drawer, Modal } from '../components/overlays';
 import { DataTable, type Col } from '../components/table';
 import { ago, dateTime, num } from '../lib/format';
 
-const TYPES: AlertType[] = ['machine_offline', 'slot_blocked', 'low_stock', 'expiry_near', 'temperature', 'payment_mismatch', 'refund_failed', 'unknown_dispense'];
+const TYPES: AlertType[] = ['machine_offline', 'slot_blocked', 'low_stock', 'expiry_near', 'temperature', 'payment_mismatch', 'refund_failed', 'unknown_dispense', 'machine_error'];
 const SEV_TONE: Record<Severity, 'bad' | 'warn' | 'info'> = { critical: 'bad', warning: 'warn', info: 'info' };
 type Tab = 'open' | 'acknowledged' | 'resolved' | 'all';
 
@@ -93,6 +93,7 @@ function AlertDrawer({ a, onClose, onResolve, onAck, onAssign, go }: { a: Alert 
   if (x.alert_type === 'unknown_dispense') suggest.push({ label: 'Review dispense', icon: <Undo2 size={16} />, run: () => go('/sales/refunds?tab=review') });
   if (x.alert_type === 'refund_failed') suggest.push({ label: 'Open failed refunds', icon: <Undo2 size={16} />, run: () => go('/sales/refunds?tab=failed') });
   if (x.alert_type === 'payment_mismatch' && x.order_id) suggest.push({ label: 'Mark payment reviewed', icon: <CreditCard size={16} />, run: () => run(() => markPaymentReviewed(x.order_id!, 'Reviewed from alert'), 'Payment marked as reviewed') });
+  if (x.alert_type === 'machine_error' && m) suggest.push({ label: 'Open machine errors', icon: <Cpu size={16} />, run: () => go(`/machines/${m.machine_code}/alerts`) });
   if (x.alert_type === 'machine_offline' && m) suggest.push({ label: 'Open device & pairing', icon: <Cpu size={16} />, run: () => go(`/machines/${m.machine_code}/device`) });
   if (x.alert_type === 'temperature' && m) suggest.push({ label: 'Open service commands', icon: <Thermometer size={16} />, run: () => go(`/machines/${m.machine_code}/service`) });
   if (x.alert_type === 'expiry_near') suggest.push({ label: 'Open expiring stock', icon: <PackageX size={16} />, run: () => go('/inventory/stock?tab=expiring') });

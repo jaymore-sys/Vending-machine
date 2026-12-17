@@ -7,7 +7,7 @@ import type * as T from './types';
 import { inr } from '../lib/format';
 import type { AuthScope, AuthUser } from './auth';
 import { API_BASE, authToken } from './auth';
-import { send, reload, pinCache, machineExtras } from './live';
+import { send, reload, pinCache, machineExtras, codeCache, markRead } from './live';
 
 const { MIN, HOUR, DAY } = MS;
 /** The signed-in user from GET /admin/me (real), shaped like the mock User so mock modules keep working. */
@@ -216,13 +216,18 @@ export async function issueCommand(mid: number, type: T.CommandType, payload: Re
   const c = await send('POST', `/machines/${mid}/commands`, p ? { command_type: type, payload: p } : { command_type: type });
   await reload('machines'); await machineExtras(mid, true); return db.commands.find(x => x.id === String(c.id)) ?? db.commands.find(x => x.machine_id === mid)!;
 }
+/** Part 8: one-time 8-digit code for service mode or kiosk exit on this machine; shown once (kept for this tab only). */
 export async function issueServiceCode(mid: number, purpose: T.ServiceCode['purpose'], userId: number | null) {
-  const mins = Number(all.setting('service_code_expiry_minutes') ?? 120);
-  const c: T.ServiceCode = { id: db.service_codes.length + 1, machine_id: mid, code: String(Math.floor(1e7 + Math.random() * 9e7)), purpose, issued_to_user_id: userId, issued_by: session.userId ?? 1, issued_at: iso(now()), expires_at: iso(now() + mins * MIN), used_at: null, revoked_at: null };
-  db.service_codes.unshift(c); audit('service_code.issued', 'machine', L.machine(mid).machine_code, null, { purpose }); bump(); return wait(c);
+  const minutes = Math.min(1440, Math.max(5, Number(all.setting('service_code_expiry_minutes') ?? 60)));
+  const c = await send('POST', `/machines/${mid}/service-codes`, body({ purpose, issued_to_user_id: userId || undefined, valid_minutes: minutes }, false));
+  codeCache.set(c.id, c.code); await machineExtras(mid, true); bump();
+  return { ...(db.service_codes.find(x => x.id === c.id) ?? c), code: c.code as string };
 }
-export async function revokeServiceCode(id: number) { const c = db.service_codes.find(x => x.id === id)!; c.revoked_at = iso(now()); audit('service_code.revoked', 'machine', L.machine(c.machine_id).machine_code); bump(); return wait(c); }
-
+export async function revokeServiceCode(id: number) {
+  const c = db.service_codes.find(x => x.id === id)!;
+  await send('POST', `/machines/${c.machine_id}/service-codes/${id}/revoke`); await machineExtras(c.machine_id, true); bump();
+  return db.service_codes.find(x => x.id === id)!;
+}
 // ---------- slots / planogram ----------
 export type SlotDraft = Pick<T.Slot, 'product_id' | 'capacity' | 'selling_price_paise' | 'is_visible' | 'is_enabled'>;
 export function validateSlot(d: SlotDraft): string | null {
@@ -429,16 +434,20 @@ export async function reviewQueue() { const ids = scopeIds(); return db.orders.f
 export async function retryRefund(id: number) { await send('POST', `/refunds/${id}/retry`); await reload('sales'); return db.refunds.find(x => x.id === id)!; }
 export async function markPaymentReviewed(orderId: number, _note: string) { for (const p of L.order(orderId).payments.filter(x => x.reconciliation_status !== 'matched')) await send('POST', `/payments/${p.id}/review`, { reconciliation_status: 'matched' }); await reload('sales'); return true; }
 // ---------- alerts ----------
-export async function listAlerts() { const ids = scopeIds(); const wh = whScope(); return wait(db.alerts.filter(a => (a.machine_id ? ids.has(a.machine_id) : a.warehouse_id ? wh.includes(a.warehouse_id) : true))); }
+export async function listAlerts() { const ids = scopeIds(); return db.alerts.filter(a => !a.machine_id || ids.has(a.machine_id) || !db.machines.some(m => m.id === a.machine_id)); }
+/** Part 8. "read" is this browser's own flag; acknowledge only works on open alerts; a condition alert that is resolved
+ *  while the condition still holds is opened again by the server's next check. */
 export async function alertAction(ids: number[], action: 'ack' | 'resolve' | 'assign' | 'read', extra: { note?: string; userId?: number } = {}) {
-  for (const id of ids) { const a = db.alerts.find(x => x.id === id)!; a.read = true;
-    if (action === 'ack' && a.status === 'open') { a.status = 'acknowledged'; a.acknowledged_by = session.userId; a.acknowledged_at = iso(now()); }
-    if (action === 'resolve') { a.status = 'resolved'; a.resolved_by = session.userId; a.resolved_at = iso(now()); a.resolution_note = extra.note ?? ''; }
-    if (action === 'assign') a.assigned_to = extra.userId ?? null; }
-  if (action !== 'read') audit(`alert.${action}`, 'alert', ids.join(','), null, null, extra.note ?? null);
-  bump(); return wait(ids.length, 150);
+  markRead(ids); for (const a of db.alerts.filter(x => ids.includes(x.id))) a.read = true;
+  if (action === 'read') { bump(); return ids.length; }
+  for (const id of ids) {
+    const a = db.alerts.find(x => x.id === id); if (!a) continue;
+    if (action === 'ack') { if (a.status === 'open') await send('POST', `/alerts/${id}/acknowledge`); }
+    else if (action === 'resolve') { if (a.status !== 'resolved') await send('POST', `/alerts/${id}/resolve`, extra.note ? { note: extra.note } : {}); }
+    else await send('POST', `/alerts/${id}/assign`, { user_id: extra.userId ?? null });
+  }
+  await reload('alerts'); return ids.length;
 }
-/** First-run checklist on the dashboard (empty start). */
 export const setupProgress = () => ({ warehouse: db.warehouses.length > 0, location: db.locations.length > 0, product: db.products.length > 0, stock: db.warehouse_inventory.some(w => w.qty_on_hand > 0), machine: db.machines.length > 0, paired: db.machines.some(m => m.status === 'active'), loaded: db.slots.some(s => s.quantity_on_hand > 0), people: db.users.length > 1, firstMachine: db.machines[0]?.machine_code ?? null });
 export const slotsOf = (mid: number) => db.slots.filter(s => s.machine_id === mid);
 export const machineErrorsFor = (mid: number, slotId: number | null = null) => db.machine_errors.filter(e => e.machine_id === mid && (!slotId || e.slot_id === slotId)).slice(-20).reverse();
