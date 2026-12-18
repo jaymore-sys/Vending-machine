@@ -28,9 +28,32 @@ export const onSessionEnded = (fn: (() => void) | null) => { onEnded = fn; };
 export const hasToken = () => accessToken !== null;
 export const authToken = () => accessToken;   // for multipart uploads, which can't go through api()
 
+// ---------- can we reach the API? false after a request got no answer (or the gateway's 502/503/504); true again on the next answer ----------
+let reachable = true; let probe = 0; const netSubs = new Set<() => void>();
+export const apiReachable = () => reachable;
+export const onReachability = (fn: () => void) => { netSubs.add(fn); return () => { netSubs.delete(fn); }; };
+function setReachable(v: boolean) {
+  if (v === reachable) return; reachable = v; netSubs.forEach(f => f());
+  clearInterval(probe); probe = 0;
+  if (!v) probe = window.setInterval(() => { void fetch(API_BASE + '/health').then(r => { if (r.ok) setReachable(true); }, () => { /* still down */ }); }, 5000);   // retry on its own
+}
+if (typeof window !== 'undefined') window.addEventListener('online', () => { if (!reachable) void fetch(API_BASE + '/health').then(r => { if (r.ok) setReachable(true); }, () => {}); });
+
 async function send(path: string, init: RequestInit): Promise<Response> {
-  try { return await fetch(API_BASE + path, init); }
-  catch { throw new ApiError('network', NETWORK_MSG, 0); }
+  let res: Response;
+  try { res = await fetch(API_BASE + path, init); }
+  catch { setReachable(false); throw new ApiError('network', NETWORK_MSG, 0); }
+  setReachable(![502, 503, 504].includes(res.status));
+  return res;
+}
+
+/** What to tell the user about a failed call: the API's own message, or plain words for connection and server faults. */
+export function errorText(e: unknown): string {
+  if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
+  if (e.code === 'network' || [502, 503, 504].includes(e.status)) return "Can't reach the server. Check your connection and try again.";
+  if (e.status >= 500) return `Something went wrong on the server. Try again; if it keeps happening, send this reference to the backend team: ${e.request_id ?? 'none'}`;
+  if (e.code === 'forbidden' || e.status === 403) return e.message || "You don't have permission to do this.";
+  return e.message;
 }
 async function read<X>(res: Response): Promise<X> {
   if (res.status === 204) return null as X;

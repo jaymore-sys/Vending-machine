@@ -47,24 +47,24 @@ Status key: ⏳ planned · 🔧 in progress · ✅ done
 
 ---
 
-## 3. Behave well when something fails ⏳
+## 3. Behave well when something fails ✅ (18 Dec 2026)
 
 **What changes**
-- **Server unreachable** (no internet, API down): a banner at the top — "Can't reach the server. Retrying…" — that retries on its own and disappears when the connection is back. Buttons that save are disabled while it shows, so no change is lost silently.
+- **Server unreachable** (no internet, API down): a banner at the top — "Can't reach the server. Retrying…" — that checks the server every 5 s (and when the device comes back online) and disappears when the connection is back. The banner says changes can't be saved meanwhile; a save tried anyway says "Can't reach the server. Check your connection and try again." Lists that failed are loaded again automatically.
 - **Data didn't fully load** (one list failed at sign-in): a banner "Some data didn't load" with a Retry button, instead of an empty page that looks like "no data".
-- **Session expired**: one clear message "Your session ended, please sign in again", then the sign-in page, returning to the same page after sign-in.
+- **Session expired** (already built, now tested): the sign-in page says "Your session has ended. Sign in again." and returns to the same page after sign-in.
 - **Error messages**: the API's message is shown in plain words for the common codes (already partly done); unknown errors show "Something went wrong" plus the request ID to send to the backend team.
-- **Too many sign-in attempts** (the API blocks after 10 a minute): "Too many attempts, wait a minute" instead of a network error.
+- **Too many sign-in attempts** (already built): the sign-in page says "Too many attempts or no connection. Wait a minute and try again." (the browser can't tell the two apart: the API's block carries no CORS header).
 
 **Result.** The user always knows whether the problem is their connection, their permissions or the server, and what to do.
 
-**Files.** `src/data/auth.ts`, `src/data/live.ts`, `src/state/app.tsx`, `src/components/layout.tsx`, `src/pages/Login.tsx`.
+**Files.** `src/data/auth.ts` (reachability, `errorText`), `src/data/live.ts` (`failedLive`, `retryFailed`), `src/state/app.tsx` (toasts use `errorText`), `src/components/layout.tsx` (`StatusBanners`), `src/styles/app.css`.
 
-**Checks.** Block the API in the browser during use, during sign-in and while saving; expire the session; wrong password 11 times on a QA account (not the real one).
+**Checked (local build, real API, 9/9):** a list failing at sign-in shows the banner and Retry clears it; a server error on save shows the reference; cutting the connection shows the red banner and the save message, and the banner clears by itself when the API answers; an expired session goes to sign-in and back to the same page. Not tested: 11 wrong passwords (would lock a real account).
 
 ---
 
-## 4. Security headers on the website ⏳
+## 4. Security headers on the website ✅ (18 Dec 2026)
 
 **What these are.** Instructions the website sends to the browser with every page, telling it what the page is allowed to do. They don't change how the dashboard looks or works; they stop other sites and injected code from misusing it.
 
@@ -80,13 +80,15 @@ Status key: ⏳ planned · 🔧 in progress · ✅ done
 | `X-Content-Type-Options: nosniff` | The browser won't treat a file as a script unless it is one |
 | `Referrer-Policy` | Page addresses (machine codes, order numbers) aren't sent to other sites |
 | `Permissions-Policy` | The page can't use camera, microphone or location |
-| http → https redirect | Any http:// link goes to https:// |
+| http → https redirect | Already done by Hostinger (301); nothing added |
 
 The one inline script (the preloader) is allowed by its exact fingerprint (hash), recalculated by `npm run site`, so no other inline code can run.
 
-**Files.** `.htaccess`, `app/package.json` (site script), a small script to write the hash.
+Styles may be inline (`style-src 'unsafe-inline'`): the pages set many element styles; inline styles can't run code.
 
-**Checks.** Sign-in, every page, product images, preloader, CSV download, PDF print; the browser console shows no blocked requests; headers checked with `curl -I`.
+**Files.** `.htaccess`, `app/package.json` (`site` runs the hash script), `app/scripts/csp-hash.mjs`.
+
+**Checked (local build served with the same CSP, 6/6):** WebGL and CSS preloader, sign-in, 16 pages, product images from the API, CSV export — nothing blocked, no page errors. Live headers checked with `curl -I` after deploy.
 
 ---
 

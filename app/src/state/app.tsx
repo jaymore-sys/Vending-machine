@@ -97,7 +97,7 @@ export function useData<X>(fn: () => Promise<X>, deps: unknown[] = []) {
     const hard = key !== keyRef.current; keyRef.current = key;
     if (hard) set(s => ({ data: s.data, loading: true }));
     const started = performance.now();
-    liveReady().then(fn).then(d => { if (live) set({ data: d, loading: false }); }).catch((e: Error) => { if (live) set(s => ({ ...s, loading: false, error: e.message })); void started; });
+    liveReady().then(fn).then(d => { if (live) set({ data: d, loading: false }); }).catch((e: Error) => { if (live) set(s => ({ ...s, loading: false, error: auth.errorText(e) })); void started; });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, v, warehouseId, user?.id, nonce]);
@@ -109,6 +109,6 @@ export function useAction() {
   const { toast } = useApp();
   return useCallback(async <X,>(fn: () => Promise<X>, ok?: string | ((x: X) => string), opts?: { undo?: () => void }) => {
     try { const x = await fn(); if (ok) toast(typeof ok === 'function' ? ok(x) : ok, opts?.undo ? { action: { label: 'Undo', run: opts.undo } } : {}); return x; }
-    catch (e) { toast((e as Error).message, { tone: 'bad' }); return undefined; }
+    catch (e) { toast(auth.errorText(e), { tone: 'bad' }); return undefined; }
   }, [toast]);
 }

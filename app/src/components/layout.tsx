@@ -6,11 +6,13 @@ import { Outlet, useLocation, useMatches, useNavigate, useNavigationType, Naviga
 import {
   LayoutDashboard, Bell, Cpu, Activity, Boxes, MapPin, LayoutGrid, Truck, History, Package, Tags, Warehouse as WarehouseIcon, PackagePlus, SlidersHorizontal,
   UserRoundCheck, ScrollText, ShoppingCart, Undo2, CreditCard, FileBarChart, Users, ShieldCheck, Download, Settings, FileClock, UserRound, Search, ChevronRight, ChevronDown,
-  PanelLeftClose, Menu as MenuIcon, ArrowLeft, ArrowRight, Sun, Moon, LogOut, Keyboard, Check, Plus, Home, MoreHorizontal, X, CornerDownLeft, TriangleAlert, Building2,
+  PanelLeftClose, Menu as MenuIcon, ArrowLeft, ArrowRight, Sun, Moon, LogOut, Keyboard, Check, Plus, Home, MoreHorizontal, X, CornerDownLeft, TriangleAlert, Building2, WifiOff, RefreshCw,
 } from 'lucide-react';
 import { useApp, resolvedTheme } from '../state/app';
 import { me, unreadAlerts, warehousesForUser, alertAction, machineScope, all, L, can } from '../data/api';
 import { db, subscribe, dbVersion } from '../data/db';
+import { apiReachable, onReachability } from '../data/auth';
+import { failedLive, retryFailed } from '../data/live';
 import type { RoleCode } from '../data/types';
 import { gsap, t, E, afterBoot, slideIndicator, splitHeadline, playIntro, ringBell, switchTheme, reduced, tiltRise, rise, press } from '../motion';
 import { Avatar, IconButton, Button, Skel, Empty, Pill, label, Count, Delta } from './ui';
@@ -156,7 +158,7 @@ function ShellView() {
       <div className="side-scrim" onClick={() => document.documentElement.classList.remove('is-nav-open')} />
       <div className="stage">
         <TopBar />
-        <main id="main" className="panel" tabIndex={-1}><div className="content"><div ref={view} className="view" key={pageKey}>
+        <main id="main" className="panel" tabIndex={-1}><div className="content"><StatusBanners /><div ref={view} className="view" key={pageKey}>
           <Suspense fallback={<PageSkeleton />}>{allowed ? <Outlet /> : <NoAccess />}</Suspense>
         </div></div></main>
       </div>
@@ -436,3 +438,14 @@ export { Pill };
 export function SimNote({ children }: { children: ReactNode }) { return <p className="row muted" style={{ fontSize: 12, gap: 6 }}><span className="sim">Simulated</span>{children}</p>; }
 export const roleTone = (r: RoleCode) => (r === 'administrator' ? 'accent' : r === 'admin' ? 'info' : r === 'warehouse_manager' ? 'warn' : 'plain') as 'accent' | 'info' | 'warn' | 'plain';
 export { me, Button };
+
+/** Connection and loading problems, shown above every page (docs/plan/PRODUCTION_READINESS.md item 3). */
+function StatusBanners() {
+  const up = useSyncExternalStore(onReachability, apiReachable);
+  useSyncExternalStore(subscribe, dbVersion);   // re-check failed collections after every load
+  const [busy, setBusy] = useState(false);
+  if (!up) return <p className="banner banner--bad mb" role="status"><WifiOff size={16} />Can't reach the server. Retrying on its own… Changes can't be saved until the connection is back.</p>;
+  if (!failedLive.size) return null;
+  return <p className="banner banner--warn mb" role="status"><TriangleAlert size={16} />Some data didn't load ({[...failedLive].join(', ')}), so parts of this page may look empty.
+    <Button size="sm" icon={<RefreshCw size={15} />} disabled={busy} onClick={() => { setBusy(true); void retryFailed().finally(() => setBusy(false)); }}>{busy ? 'Retrying…' : 'Retry'}</Button></p>;
+}

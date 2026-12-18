@@ -539,7 +539,7 @@ dialog.dlg::backdrop{background:transparent}
 .hsearch span:not(.kbd){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .login__art .brand{flex:none}
 .tx td .cell__text{min-width:120px}
-.mt{margin-top:var(--gap)}
+.mt{margin-top:var(--gap)} .mb{margin-bottom:var(--gap)}
 .fbar :is(.select,.input,.btn:not(.btn--sm)){height:38px} .fbar .btn--sm{height:34px}
 .toasts[popover]{inset:auto auto 22px 50%;margin:0;border:0;padding:0;background:transparent;overflow:visible;color:inherit}
 .toasts[popover]:not(:popover-open){display:none}

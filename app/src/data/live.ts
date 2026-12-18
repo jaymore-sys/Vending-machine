@@ -3,7 +3,7 @@
 // every change goes to the API and then re-reads the affected collections (`reload`). Collections listed in LIVE_KEYS
 // are never written to browser storage. Alerts, service codes, app updates, settings and the audit log (Parts 8–9,
 // not published yet) stay on demo data.
-import { api, ApiError } from './auth';
+import { api, ApiError, apiReachable, onReachability } from './auth';
 import { db, bump, type DB } from './db';
 import type * as T from './types';
 
@@ -150,14 +150,16 @@ let perms = new Set<string>();
 const allowed = (p: string) => !perms.size || perms.has(p);
 
 export let lastLoadError: string | null = null;
+/** Collections whose last load failed for a reason other than permission (connection, server error). The shell shows a Retry banner. */
+export const failedLive = new Set<LiveKey>();
 /** Runs the loaders for `keys` in parallel; a loader that needs another collection waits for it (and loads it once if it
  *  was never loaded). A 403 / 404 means the role can't see that part: it stays empty. */
 async function run(keys: LiveKey[]) {
   const errs: string[] = [], cur: Partial<Record<LiveKey, Promise<void>>> = {};
   const need: Need = k => (cur[k] ??= keys.includes(k) || !loaded.has(k) ? LOADERS[k](need).then(() => { loaded.add(k); }) : Promise.resolve());
-  await Promise.all(keys.map(k => need(k).catch((e: unknown) => {
-    if (e instanceof ApiError && (e.code === 'forbidden' || e.code === 'not_found')) return;
-    errs.push(`${k}: ${e instanceof Error ? e.message : String(e)}`);
+  await Promise.all(keys.map(k => need(k).then(() => { failedLive.delete(k); }, (e: unknown) => {
+    if (e instanceof ApiError && (e.code === 'forbidden' || e.code === 'not_found')) { failedLive.delete(k); return; }
+    failedLive.add(k); errs.push(`${k}: ${e instanceof Error ? e.message : String(e)}`);
   })));
   lastLoadError = errs.length ? errs.join('; ') : null;
   if (errs.length) console.warn('Live data not fully loaded:', lastLoadError);
@@ -168,7 +170,7 @@ export const liveReady = () => readyP;
 /** Fill the store from the database after sign-in, in the background. Never throws; problems are in lastLoadError. */
 /** `permissions` from the signed-in user: collections the role can't view are not requested (no 403s). */
 export function loadAll(permissions: string[] = []) {
-  perms = new Set(permissions); loaded.clear();
+  perms = new Set(permissions); loaded.clear(); failedLive.clear();
   readyP = run(ALL_KEYS.filter(k => (k !== 'users' && k !== 'roles') || allowed('users.view'))).then(bump); return readyP;
 }
 /** Until the admin WebSocket (Part 5) arrives: re-read alerts, machine status and sales every minute while the tab is visible
@@ -176,6 +178,9 @@ export function loadAll(permissions: string[] = []) {
 let pollTimer = 0;
 export function startPolling(ms = 60_000) { stopPolling(); pollTimer = window.setInterval(() => { if (document.visibilityState === 'visible') void reload('alerts', 'machines', 'sales'); }, ms); }
 export function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = 0; }
+/** Load again whatever failed (Retry button, and automatically when the server is reachable again). */
+export const retryFailed = () => (failedLive.size ? reload(...failedLive) : Promise.resolve());
+onReachability(() => { if (apiReachable()) void retryFailed(); });
 /** Re-read collections after a change, then refresh the screens. */
 export async function reload(...keys: LiveKey[]) { await run(keys); bump(); }
 /** Run a change, then re-read what it touched. */
