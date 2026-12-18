@@ -421,6 +421,8 @@ dialog.dlg::backdrop{background:transparent}
 .slot__code{font-size:var(--fs-2xs);font-weight:800;color:var(--muted)}
 .slot__name{font-size:var(--fs-xs);font-weight:600;line-height:1.25;height:2.5em;overflow:hidden}
 .slot__meta{display:flex;justify-content:space-between;font-size:var(--fs-2xs);color:var(--muted);font-weight:600}
+.slot__state{font-size:var(--fs-2xs);font-weight:700;color:var(--muted)}
+.slot__state--bad{color:var(--bad)}
 .slot__flags{position:absolute;top:8px;right:8px;display:flex;gap:3px}
 .slot__flags i{width:7px;height:7px;border-radius:50%}
 .board{display:grid;grid-template-columns:repeat(4,minmax(240px,1fr));gap:var(--gap);align-items:start;overflow-x:auto;padding-bottom:6px}
@@ -522,6 +524,8 @@ dialog.dlg::backdrop{background:transparent}
 .diff del{color:var(--bad);text-decoration:line-through} .diff ins{color:var(--good);text-decoration:none}
 .receipt{display:grid;gap:10px;padding:18px;border-radius:14px;background:var(--card-2);font-size:var(--fs-sm)}
 .receipt__row{display:flex;justify-content:space-between;gap:10px}
+/* Receipt printing (Sales → Receipt → Print or save PDF): only the receipt is printed */
+@media print{.print-receipt body *{visibility:hidden}.print-receipt .receipt,.print-receipt .receipt *{visibility:visible}.print-receipt .receipt{position:fixed;inset:0 auto auto 0;width:80mm;background:none}}
 .qtyctl{display:flex;align-items:center;gap:4px}
 .qtyctl button{height:28px;min-width:28px;padding:0 6px;border-radius:8px;font-size:var(--fs-2xs);font-weight:700;background:var(--card-2);color:var(--ink-2)}
 .qtyctl button:hover:not(:disabled){background:var(--card-3);color:var(--ink)}

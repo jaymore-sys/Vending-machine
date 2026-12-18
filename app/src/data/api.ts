@@ -230,6 +230,8 @@ export async function revokeServiceCode(id: number) {
 }
 // ---------- slots / planogram ----------
 export type SlotDraft = Pick<T.Slot, 'product_id' | 'capacity' | 'selling_price_paise' | 'is_visible' | 'is_enabled'>;
+/** Price a product starts at when it goes into a slot (schema: default price = starting price for new slots). */
+export const startPrice = (p: T.Product) => Math.min(p.default_price_paise, p.mrp_paise);
 export function validateSlot(d: SlotDraft): string | null {
   if (d.capacity < 1) return 'Capacity must be at least 1.';
   if (d.product_id) { const p = L.product(d.product_id)!; if (d.selling_price_paise <= 0) return 'Enter a selling price.'; if (d.selling_price_paise > p.mrp_paise) return `Price can't be above MRP (${inr(p.mrp_paise)}).`; }
@@ -249,11 +251,12 @@ export async function saveSlots(mid: number, drafts: Record<number, SlotDraft>, 
   const r = await send('POST', `/machines/${mid}/config/publish`, note ? { note } : {});
   await reload('machines'); return r.version as number;
 }
-export async function copyPlanogram(fromMid: number, toMid: number) {
-  const src = db.slots.filter(s => s.machine_id === fromMid), dst = db.slots.filter(s => s.machine_id === toMid);
+export async function copyPlanogram(fromMid: number, toMid: number) {   // slot_no is the motor number: copy motor to motor, same model only
+  if (L.machine(fromMid).model_id !== L.machine(toMid).model_id) throw new Error('Copy only between machines of the same model.');
+  const src = new Map(db.slots.filter(s => s.machine_id === fromMid).map(s => [s.slot_no, s]));
   const drafts: Record<number, SlotDraft> = {};
-  dst.forEach((s, i) => { const f = src[i]; if (f) drafts[s.id] = { product_id: f.product_id, capacity: f.capacity, selling_price_paise: f.selling_price_paise, is_visible: f.is_visible, is_enabled: f.is_enabled }; });
-  return wait(drafts);
+  for (const s of db.slots.filter(x => x.machine_id === toMid)) { const f = src.get(s.slot_no); if (f) drafts[s.id] = { product_id: f.product_id, capacity: f.capacity, selling_price_paise: f.selling_price_paise, is_visible: f.is_visible, is_enabled: f.is_enabled }; }
+  return drafts;
 }
 export async function resetSlotFailures(sid: number) { const s = L.slot(sid); await send('POST', `/machines/${s.machine_id}/slots/${sid}/reset`); await reload('machines'); return L.slot(sid); }
 export async function markVerified(sid: number) { return L.slot(sid); }   // the API has no per-slot stock check; slots load as verified
@@ -468,15 +471,35 @@ export async function runReport(id: string, f: { range: Range; machineIds: numbe
   const ids = f.machineIds.length ? new Set(f.machineIds) : scopeIds();
   const os = db.orders.filter(o => ids.has(o.machine_id) && Date.parse(o.created_at) >= f.range.from && Date.parse(o.created_at) <= f.range.to && isSale(o));
   let cols: string[] = [], rows: (string | number)[][] = [];
-  const group = <K,>(key: (o: T.Order) => K[], label: (k: K) => string) => { const m = new Map<K, { rev: number; n: number; u: number }>(); for (const o of os) for (const k of key(o)) { const v = m.get(k) ?? { rev: 0, n: 0, u: 0 }; v.rev += o.total_paise; v.n++; v.u += o.item_count; m.set(k, v); } return [...m].sort((a, b) => b[1].rev - a[1].rev).map(([k, v]) => [label(k), v.n, v.u, inr(v.rev)]); };
-  if (id.startsWith('sales-by-machine') || id === 'net-sales' || id === 'machine-product-qty' || id === 'machine-product-sales') { cols = ['Machine', 'Orders', 'Units', 'Revenue']; rows = group(o => [o.machine_id], k => L.machine(k).machine_code); }
-  else if (id.startsWith('sales-by-product')) { cols = ['Product', 'Orders', 'Units', 'Revenue']; rows = group(o => o.items.map(i => i.product_id), k => L.product(k)!.name); }
-  else if (id.startsWith('sales-by-location')) { cols = ['Location', 'Orders', 'Units', 'Revenue']; rows = group(o => [L.machine(o.machine_id).location_id], k => L.location(k).name); }
-  else if (id === 'refund' || id === 'combined-transactions') { cols = ['Refund', 'Order', 'Amount', 'Reason', 'Status', 'Date']; rows = db.refunds.filter(r => ids.has(L.order(r.order_id).machine_id) && Date.parse(r.created_at) >= f.range.from).map(r => [r.refund_no, L.order(r.order_id).order_no, inr(r.amount_paise), r.reason, r.status, r.created_at.slice(0, 10)]); }
-  else if (id === 'transactions-log') { cols = ['Order', 'Machine', 'Items', 'Total', 'Status', 'Date']; rows = os.slice(-500).reverse().map(o => [o.order_no, L.machine(o.machine_id).machine_code, o.item_count, inr(o.total_paise), o.status, o.created_at.slice(0, 16).replace('T', ' ')]); }
+  const IST = 5.5 * 36e5, ist = (v: string) => new Date(Date.parse(v) + IST).toISOString().slice(0, 16).replace('T', ' ');   // India has no DST
+  const inRange = (v: string | null) => !!v && Date.parse(v) >= f.range.from && Date.parse(v) <= f.range.to;
+  const per = id.endsWith('-days') ? (v: string) => ist(v).slice(0, 10) : id.endsWith('-month') ? (v: string) => ist(v).slice(0, 7) : null;
+  type Hit = [key: string, paise: number, units: number];
+  /** Each order adds its amount to each key once; an order's lines split it between products. */
+  const group = (name: string, hits: (o: T.Order) => Hit[]) => {
+    const m = new Map<string, { k: string; p: string; rev: number; n: number; u: number }>();
+    for (const o of os) {
+      const seen = new Set<string>(), p = per ? per(o.created_at) : '';
+      for (const [k, rev, u] of hits(o)) { const kk = `${k}|${p}`, v = m.get(kk) ?? { k, p, rev: 0, n: 0, u: 0 }; v.rev += rev; v.u += u; if (!seen.has(kk)) { v.n++; seen.add(kk); } m.set(kk, v); }
+    }
+    cols = [name, ...(per ? [id.endsWith('-days') ? 'Day' : 'Month'] : []), 'Orders', 'Units', 'Revenue'];
+    rows = [...m.values()].sort((a, b) => a.p.localeCompare(b.p) || b.rev - a.rev).map(v => [v.k, ...(per ? [v.p] : []), v.n, v.u, inr(v.rev)]);
+  };
+  const byOrder = (key: (o: T.Order) => string) => (o: T.Order): Hit[] => [[key(o), o.total_paise, o.item_count]];
+  const byLine = (key: (o: T.Order, i: T.OrderItem) => string) => (o: T.Order): Hit[] => o.items.map(i => [key(o, i), i.line_total_paise, i.quantity]);
+  const mc = (o: T.Order) => L.machine(o.machine_id).machine_code, pn = (i: T.OrderItem) => L.product(i.product_id)?.name ?? 'Unknown product';
+  const refunded = new Map<number, number>(); for (const r of db.refunds) if (r.status === 'processed') refunded.set(r.order_id, (refunded.get(r.order_id) ?? 0) + r.amount_paise);
+  if (id.startsWith('sales-by-machine')) group('Machine', byOrder(mc));
+  else if (id.startsWith('sales-by-product')) group('Product', byLine((_, i) => pn(i)));
+  else if (id.startsWith('sales-by-location')) group('Location', byOrder(o => L.location(L.machine(o.machine_id).location_id).name));
+  else if (id === 'machine-product-sales' || id === 'machine-product-qty') group('Machine · product', byLine((o, i) => `${mc(o)} · ${pn(i)}`));
+  else if (id === 'net-sales') { cols = ['Machine', 'Gross', 'Refunded', 'Net']; const m = new Map<string, { g: number; r: number }>(); for (const o of os) { const v = m.get(mc(o)) ?? { g: 0, r: 0 }; v.g += o.total_paise; v.r += refunded.get(o.id) ?? 0; m.set(mc(o), v); } rows = [...m].sort((a, b) => b[1].g - b[1].r - (a[1].g - a[1].r)).map(([k, v]) => [k, inr(v.g), inr(v.r), inr(v.g - v.r)]); }
+  else if (id === 'refund') { cols = ['Refund', 'Order', 'Amount', 'Reason', 'Status', 'Date']; rows = db.refunds.filter(r => { const o = db.orders.find(x => x.id === r.order_id); return o && ids.has(o.machine_id) && inRange(r.created_at); }).map(r => [r.refund_no, L.order(r.order_id).order_no, inr(r.amount_paise), r.reason, r.status, ist(r.created_at)]); }
+  else if (id === 'combined-transactions') { cols = ['Order', 'Machine', 'Total', 'Payment', 'Refunded', 'Order status', 'Date']; rows = os.slice(-500).reverse().map(o => [o.order_no, mc(o), inr(o.total_paise), o.payments.at(-1)?.status ?? '—', inr(refundedAmount(o.id)), o.status, ist(o.created_at)]); }
+  else if (id === 'transactions-log') { cols = ['Order', 'Machine', 'Items', 'Total', 'Status', 'Date']; rows = os.slice(-500).reverse().map(o => [o.order_no, mc(o), o.item_count, inr(o.total_paise), o.status, ist(o.created_at)]); }
   else if (id === 'cogs') { cols = ['Product', 'Units sold', 'Unit cost', 'COGS']; const m = new Map<number, number>(); os.forEach(o => o.items.forEach(i => m.set(i.product_id, (m.get(i.product_id) ?? 0) + i.dispensed_qty))); rows = [...m].map(([pid, u]) => { const c = db.receipts.flatMap(r => r.items).find(i => i.product_id === pid)?.unit_cost_paise ?? 0; return [L.product(pid)!.name, u, c ? inr(c) : '—', c ? inr(c * u) : 'No cost'] as (string | number)[]; }); }
-  else if (id.includes('refill') || id === 'stock-replenishment' || id === 'planned-vs-actual') { cols = ['Task', 'Machine', 'Refiller', 'Planned', 'Issued', 'Loaded', 'Returned', 'Damaged', 'Missing', 'Completed']; rows = db.refill_tasks.filter(t => t.status === 'completed' && ids.has(t.machine_id) && (!f.userId || t.assigned_to === f.userId) && Date.parse(t.completed_at!) >= f.range.from).map(t => { const s = (k: keyof T.RefillItem) => t.items.reduce((a, i) => a + (i[k] as number), 0); return [t.task_no, L.machine(t.machine_id).machine_code, L.user(t.assigned_to)?.full_name ?? '', s('planned_qty'), s('issued_qty'), s('loaded_qty'), s('returned_qty'), s('damaged_qty'), s('missing_qty'), t.completed_at!.slice(0, 10)]; }); }
-  else if (id === 'machine-movement' || id === 'machine-data-usage') { cols = ['Machine', 'Status', 'Reason', 'Started', 'Ended']; rows = db.status_history.filter(h => ids.has(h.machine_id) && Date.parse(h.started_at) >= f.range.from).slice(-400).reverse().map(h => [L.machine(h.machine_id).machine_code, h.status, h.reason, h.started_at.slice(0, 16).replace('T', ' '), h.ended_at?.slice(0, 16).replace('T', ' ') ?? 'ongoing']); }
+  else if (id.includes('refill') || id === 'stock-replenishment' || id === 'planned-vs-actual') { cols = ['Task', 'Machine', 'Refiller', 'Planned', 'Issued', 'Loaded', 'Returned', 'Damaged', 'Missing', 'Completed']; rows = db.refill_tasks.filter(t => t.status === 'completed' && ids.has(t.machine_id) && (!f.userId || t.assigned_to === f.userId) && inRange(t.completed_at)).map(t => { const s = (k: keyof T.RefillItem) => t.items.reduce((a, i) => a + (i[k] as number), 0); return [t.task_no, L.machine(t.machine_id).machine_code, L.user(t.assigned_to)?.full_name ?? '', s('planned_qty'), s('issued_qty'), s('loaded_qty'), s('returned_qty'), s('damaged_qty'), s('missing_qty'), ist(t.completed_at!).slice(0, 10)]; }); }
+  else if (id === 'machine-movement' || id === 'machine-data-usage') { cols = ['Machine', 'Status', 'Reason', 'Started', 'Ended']; rows = db.status_history.filter(h => ids.has(h.machine_id) && Date.parse(h.started_at) <= f.range.to && (!h.ended_at || Date.parse(h.ended_at) >= f.range.from)).slice(-400).reverse().map(h => [L.machine(h.machine_id).machine_code, h.status, h.reason, ist(h.started_at), h.ended_at ? ist(h.ended_at) : 'ongoing']); }
   else { cols = ['Machine', 'Slot', 'Product', 'Capacity']; rows = db.slots.filter(s => ids.has(s.machine_id) && s.product_id && s.quantity_on_hand === 0).map(s => [L.machine(s.machine_id).machine_code, s.slot_code, L.product(s.product_id)!.name, s.capacity]); }
   return wait({ cols, rows }, 700);
 }

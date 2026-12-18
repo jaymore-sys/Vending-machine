@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Copy, RotateCcw, Upload, Search, Trash2, TriangleAlert, ShieldCheck, Eye, EyeOff, Truck, CheckCircle2, CircleSlash } from 'lucide-react';
 import { useApp, useAction, useData } from '../state/app';
-import { saveSlots, copyPlanogram, resetSlotFailures, markVerified, sellable, validateSlot, liveInventoryUpdate, listMachines, machineErrorsFor, all, can, L, type SlotDraft, type getMachine } from '../data/api';
+import { saveSlots, copyPlanogram, resetSlotFailures, markVerified, sellable, validateSlot, startPrice, liveInventoryUpdate, listMachines, machineErrorsFor, all, can, L, type SlotDraft, type getMachine } from '../data/api';
 import type { Slot, Product } from '../data/types';
 import { Card, useGo } from '../components/layout';
 import { Button, Switch, Stepper, Meter, fillTone, Thumb, Pill, Status, Empty, KV, Sim, Checkbox, label } from '../components/ui';
@@ -31,10 +31,11 @@ export function SlotsTab({ d, slotQ, setSlotQ }: { d: MD; slotQ: string; setSlot
   useLayoutEffect(() => { if (panel.current && sel && !reduced()) gsap.fromTo(panel.current, { opacity: 0, x: 16 }, { opacity: 1, x: 0, duration: 0.45, ease: E.out, clearProps: 'transform,opacity' }); }, [sel?.id]);
   const trays = [...new Set(d.slots.map(s => s.tray_no))];
   const products = all.products().filter(p => p.status === 'active' && (!q || `${p.name} ${p.sku}`.toLowerCase().includes(q.toLowerCase())));
-  const assign = (p: Product) => { if (!sel) return; patch(sel, { product_id: p.id, selling_price_paise: Math.min(cur(sel).selling_price_paise || p.default_price_paise, p.mrp_paise) || p.default_price_paise }); requestAnimationFrame(() => flash(document.querySelector<HTMLElement>(`[data-slot="${sel.id}"]`))); };
+  const assign = (p: Product) => { if (!sel) return; if (cur(sel).product_id !== p.id) patch(sel, { product_id: p.id, selling_price_paise: startPrice(p) }); requestAnimationFrame(() => flash(document.querySelector<HTMLElement>(`[data-slot="${sel.id}"]`))); };
   const publish = async () => {
     if (errors.length) { const el = document.querySelector<HTMLElement>(`[data-slot="${errors[0][0]}"]`); shake(el); setSlotQ(String(errors[0][0])); return; }
-    const note = await confirm({ title: `Publish ${changed.length} slot change${changed.length > 1 ? 's' : ''}?`, text: 'A new config version is saved and queued for the machine, which downloads it when it connects. Price changes are kept in price history.', confirmLabel: 'Publish', reason: { label: 'Change note', placeholder: 'e.g. Summer drinks planogram' } });
+    const prices = changed.filter(([id, x]) => x.product_id && x.selling_price_paise !== L.slot(+id).selling_price_paise).map(([id, x]) => `${L.slot(+id).slot_code} ${inr(L.slot(+id).selling_price_paise, false)} → ${inr(x.selling_price_paise, false)}`);
+    const note = await confirm({ title: `Publish ${changed.length} slot change${changed.length > 1 ? 's' : ''}?`, text: `${prices.length ? `Price changes: ${prices.slice(0, 8).join(', ')}${prices.length > 8 ? ` and ${prices.length - 8} more` : ''}. ` : ''}A new config version is saved and queued for the machine, which downloads it when it connects.`, confirmLabel: 'Publish', reason: { label: 'Change note', placeholder: 'e.g. Summer drinks planogram' } });
     if (!note) return; setBusy(true);
     const v = await run(() => saveSlots(d.m.id, Object.fromEntries(changed.map(([id, x]) => [+id, x])), note === 'ok' ? '' : note), x => `Config v${x} published · the machine downloads it when it connects`);
     setBusy(false); if (v) setDrafts({});
@@ -53,11 +54,12 @@ export function SlotsTab({ d, slotQ, setSlotQ }: { d: MD; slotQ: string; setSlot
     <div className="grid g-main-side">
       <Card>
         <div className="slotgrid">{trays.map(tr => <div key={tr} className="tray"><div className="tray__head"><span>Tray {tr}</span><span>{d.slots.filter(s => s.tray_no === tr && s.product_id).length} / {d.slots.filter(s => s.tray_no === tr).length} assigned</span></div>
-          <div className="tray__slots">{d.slots.filter(s => s.tray_no === tr).map(s => { const x = cur(s), p = L.product(x.product_id), sc = sellable({ ...s, ...x }), dirty = drafts[s.id] && !same(drafts[s.id], draftOf(s)), err = drafts[s.id] ? validateSlot(drafts[s.id]) : null; return <button key={s.id} type="button" data-slot={s.id} className={['slot', sel?.id === s.id && 'is-sel', s.status === 'faulty' && 'is-faulty', s.status === 'blocked' && 'is-blocked', !s.stock_verified && 'is-unverified', !p && 'is-empty-slot'].filter(Boolean).join(' ')} onClick={() => setSlotQ(String(s.id))} aria-pressed={sel?.id === s.id} aria-label={`Slot ${s.slot_code}: ${p?.name ?? 'empty'}; ${sc.reason}`}>
+          <div className="tray__slots">{d.slots.filter(s => s.tray_no === tr).map(s => { const x = cur(s), p = L.product(x.product_id), sc = sellable({ ...s, ...x }), dirty = drafts[s.id] && !same(drafts[s.id], draftOf(s)), err = drafts[s.id] ? validateSlot(drafts[s.id]) : null; return <button key={s.id} type="button" data-slot={s.id} className={['slot', sel?.id === s.id && 'is-sel', s.status === 'faulty' && 'is-faulty', s.status === 'blocked' && 'is-blocked', !s.stock_verified && 'is-unverified', !p && 'is-empty-slot'].filter(Boolean).join(' ')} onClick={() => setSlotQ(String(s.id))} aria-pressed={sel?.id === s.id} aria-label={`Slot ${s.slot_code}: ${p?.name ?? 'empty'}; ${sc.reason}${err ? `; ${err}` : dirty ? '; unpublished change' : ''}`}>
             <span className="row" style={{ gap: 6 }}>{p ? <Thumb color={p.color} name={p.name} size="sm" src={primary(p)} /> : <span className="thumb thumb--sm" style={{ background: 'var(--card-3)' }} />}<span className="slot__code">{s.slot_code}</span></span>
             <span className="slot__name">{p?.name ?? <span className="muted">Empty</span>}</span>
             <span className="slot__meta"><span>{p ? inr(x.selling_price_paise, false) : '—'}</span><span>{s.quantity_on_hand}/{x.capacity}</span></span>
             <Meter value={x.capacity ? s.quantity_on_hand / x.capacity : 0} tone={fillTone(x.capacity ? s.quantity_on_hand / x.capacity : 0)} label="Fill" />
+            {(err || (p && !sc.ok)) && <span className={`slot__state${err || s.status !== 'ok' ? ' slot__state--bad' : ''}`}>{err ?? sc.reason}</span>}
             <span className="slot__flags">{dirty && <i style={{ background: err ? 'var(--bad)' : 'var(--warn)' }} title={err ?? 'Unpublished change'} />}<i style={{ background: sc.ok ? 'var(--good)' : 'var(--muted)' }} title={sc.reason} /></span>
           </button>; })}</div></div>)}</div>
         <div className="legend" style={{ marginTop: 14 }}><span><i style={{ background: 'var(--good)' }} />Sellable</span><span><i style={{ background: 'var(--muted)' }} />Not shown on screen</span><span><i style={{ background: 'var(--warn)' }} />Unpublished</span><span><i style={{ background: 'var(--bad)' }} />Faulty / error</span><span><i style={{ outline: '2px dashed var(--warn)', background: 'none' }} />Stock not verified</span></div>
@@ -80,7 +82,7 @@ function SlotConfig({ s, x, canEdit, canPrice, onPatch, onClose }: { s: SlotP; x
   return <Card title={`Slot ${s.slot_code}`} sub={`Tray ${s.tray_no} · ${s.slot_type} · version ${s.version}`} tools={<Button size="sm" variant="ghost" onClick={onClose}>Close</Button>}>
     <div className="form">
       <div className="row"><Pill tone={sc.ok ? 'good' : 'plain'}>{sc.ok ? <CheckCircle2 size={12} /> : <CircleSlash size={12} />} {sc.reason}</Pill><Status s={s.status} /></div>
-      <Field label="Product"><Combobox value={x.product_id} disabled={!canEdit} onChange={v => { const np = L.product(v)!; onPatch({ product_id: v, selling_price_paise: Math.min(x.selling_price_paise || np.default_price_paise, np.mrp_paise) }); }} options={all.products().filter(q => q.status === 'active').map(q => ({ value: q.id, label: q.name, sub: `${q.sku} · MRP ${inr(q.mrp_paise, false)}` }))} placeholder="No product" /></Field>
+      <Field label="Product"><Combobox value={x.product_id} disabled={!canEdit} onChange={v => { if (v !== x.product_id) onPatch({ product_id: v, selling_price_paise: startPrice(L.product(v)!) }); }} options={all.products().filter(q => q.status === 'active').map(q => ({ value: q.id, label: q.name, sub: `${q.sku} · MRP ${inr(q.mrp_paise, false)}` }))} placeholder="No product" /></Field>
       <div className="form__grid">
         <Field label="Capacity"><Stepper value={x.capacity} onChange={v => onPatch({ capacity: v })} min={1} max={40} label="Capacity" /></Field>
         <Field label="Selling price" error={err} hint={p ? `MRP ${inr(p.mrp_paise)} · must not exceed MRP` : undefined}><MoneyInput value={x.selling_price_paise} onChange={v => onPatch({ selling_price_paise: v === '' ? 0 : v })} invalid={!!err} disabled={!canPrice || !p} /></Field>
@@ -97,8 +99,8 @@ function SlotConfig({ s, x, canEdit, canPrice, onPatch, onClose }: { s: SlotP; x
 
 function CopyModal({ open, onClose, d, onCopy }: { open: boolean; onClose: () => void; d: MD; onCopy: (x: Record<number, SlotDraft>) => void }) {
   const { data } = useData(() => (open ? listMachines() : Promise.resolve([])), [open]); const [pick, setPick] = useState<number | null>(null); const [q, setQ] = useState('');
-  const rows = (data ?? []).filter(m => m.id !== d.m.id && (!q || `${m.machine_code} ${m.name} ${m.location.name}`.toLowerCase().includes(q.toLowerCase())));
-  return <Modal open={open} onClose={onClose} size="xl" title="Copy planogram from machine" sub="Products, capacities, prices and visibility are copied slot by slot into an unpublished draft." foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!pick} onClick={async () => onCopy(await copyPlanogram(pick!, d.m.id))}>Copy into draft</Button></>}>
+  const rows = (data ?? []).filter(m => m.id !== d.m.id && m.model_id === d.m.model_id && (!q || `${m.machine_code} ${m.name} ${m.location.name}`.toLowerCase().includes(q.toLowerCase())));
+  return <Modal open={open} onClose={onClose} size="xl" title="Copy planogram from machine" sub={`Products, capacities, prices and visibility are copied motor by motor into an unpublished draft. Only ${d.model.name} machines are listed.`} foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!pick} onClick={async () => onCopy(await copyPlanogram(pick!, d.m.id))}>Copy into draft</Button></>}>
     <div className="stack-sm">
       <p className="banner banner--warn" style={{ fontSize: 13 }}><TriangleAlert size={16} />This overwrites the current draft for {d.m.machine_code}. Nothing changes on the machine until you publish.</p>
       <Input placeholder="Search name, code or location" value={q} onChange={e => setQ(e.target.value)} aria-label="Search machines" />
@@ -107,7 +109,7 @@ function CopyModal({ open, onClose, d, onCopy }: { open: boolean; onClose: () =>
         { key: 'name', label: 'Name', render: m => m.name, sort: m => m.name, optional: false },
         { key: 'code', label: 'Code', render: m => <span className="mono">{m.machine_code}</span>, sort: m => m.machine_code },
         { key: 'loc', label: 'Location', render: m => m.location.name },
-        { key: 'model', label: 'Model', render: m => <span style={{ color: m.model_id !== d.m.model_id ? 'var(--warn)' : undefined }}>{m.model.name}</span> },
+        { key: 'model', label: 'Model', render: m => m.model.name },
         { key: 'status', label: 'Status', render: m => <Status s={m.status} /> },
       ]} />
     </div>
