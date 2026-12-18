@@ -3,7 +3,7 @@
 // every change goes to the API and then re-reads the affected collections (`reload`). Collections listed in LIVE_KEYS
 // are never written to browser storage. Alerts, service codes, app updates, settings and the audit log (Parts 8–9,
 // not published yet) stay on demo data.
-import { api, ApiError, apiReachable, onReachability } from './auth';
+import { api, ApiError, apiReachable, onReachability, API_BASE, authToken, onToken, refresh, getMe } from './auth';
 import { db, bump, type DB } from './db';
 import type * as T from './types';
 
@@ -173,11 +173,54 @@ export function loadAll(permissions: string[] = []) {
   perms = new Set(permissions); loaded.clear(); failedLive.clear();
   readyP = run(ALL_KEYS.filter(k => (k !== 'users' && k !== 'roles') || allowed('users.view'))).then(bump); return readyP;
 }
-/** Until the admin WebSocket (Part 5) arrives: re-read alerts, machine status and sales every minute while the tab is visible
- *  (the API doc asks for 30–60 s). ponytail: 2 calls per machine each minute; switch to the WebSocket when it is published. */
-let pollTimer = 0;
-export function startPolling(ms = 60_000) { stopPolling(); pollTimer = window.setInterval(() => { if (document.visibilityState === 'visible') void reload('alerts', 'machines', 'sales'); }, ms); }
-export function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = 0; }
+// ---------- live updates: admin WebSocket (Part 5) ----------
+// The server pushes small events; each one makes us re-read the collection it is about (debounced), so screens stay current
+// without polling. Events missed while disconnected are not resent: after every reconnect the open collections are re-read.
+type LiveEvent = { event: string; data: J };
+const eventSubs = new Set<(e: LiveEvent) => void>();
+/** Screens / the shell can react to events too (toasts for new alerts). */
+export const onLiveEvent = (fn: (e: LiveEvent) => void) => { eventSubs.add(fn); return () => { eventSubs.delete(fn); }; };
+const wsUrl = () => new URL(API_BASE + '/admin/ws', window.location.href).href.replace(/^http/, 'ws');
+let ws: WebSocket | null = null, wsOn = false, wsTries = 0, wsTimer = 0, backupT = 0, connectedOnce = false, flushT = 0, offToken: (() => void) | null = null;
+const due = new Set<LiveKey>();
+const queue = (...keys: LiveKey[]) => { keys.forEach(k => due.add(k)); clearTimeout(flushT); flushT = window.setTimeout(() => { const ks = [...due]; due.clear(); void reload(...ks); }, 1200); };
+const REACT: Record<string, (d: J) => void> = {
+  machine: () => queue('machines'),
+  alert: () => queue('alerts'),
+  order: () => queue('sales'),
+  refill_task: () => queue('refills'),
+  command: d => { if (d.machine_id && extras.has(d.machine_id)) void machineExtras(d.machine_id, true).then(bump); },
+  app_update: () => bump(),   // the App updates page re-reads its release
+};
+function wsConnect() {
+  if (!wsOn || !authToken()) return;
+  const s = new WebSocket(wsUrl()); ws = s;
+  s.onopen = () => s.send(JSON.stringify({ type: 'auth', access_token: authToken() }));
+  s.onmessage = m => {
+    let msg: J; try { msg = JSON.parse(m.data); } catch { return; }
+    if (msg.type === 'ready') { if (connectedOnce) queue('alerts', 'machines', 'sales', 'refills'); connectedOnce = true; wsTries = 0; }
+    else if (msg.type === 'event') { REACT[String(msg.event).split('.')[0]]?.(msg.data ?? {}); eventSubs.forEach(f => f({ event: msg.event, data: msg.data ?? {} })); }
+  };
+  s.onclose = e => {
+    if (ws !== s) return; ws = null; if (!wsOn) return;
+    if (e.code === 4401) {   // login problem on the socket
+      if (e.reason === 'session_ended') { void getMe().catch(() => { /* the 401 path ends the session and shows the login page */ }); return; }
+      void refresh().then(() => wsLater(500), () => { void getMe().catch(() => {}); });
+      return;
+    }
+    wsLater(e.code === 1001 ? 1500 : [1, 2, 5, 10, 30][Math.min(wsTries, 4)] * 1000);
+  };
+}
+const wsLater = (ms: number) => { wsTries++; clearTimeout(wsTimer); wsTimer = window.setTimeout(wsConnect, ms); };
+/** Start after sign-in. Also re-reads alerts every 5 minutes as a backup in case the socket silently stops (doc, Part 5). */
+export function startLive() {
+  stopLive(); wsOn = true; connectedOnce = false; wsTries = 0; wsConnect();
+  offToken = onToken(t => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'auth', access_token: t })); });
+  backupT = window.setInterval(() => { if (document.visibilityState === 'visible') void reload('alerts'); }, 5 * 60_000);
+}
+export function stopLive() { wsOn = false; clearTimeout(wsTimer); clearInterval(backupT); offToken?.(); offToken = null; const s = ws; ws = null; s?.close(1000); }
+/** For the status banner / tests: is the live connection up? */
+export const liveConnected = () => ws?.readyState === WebSocket.OPEN && connectedOnce;
 /** Load again whatever failed (Retry button, and automatically when the server is reachable again). */
 export const retryFailed = () => (failedLive.size ? reload(...failedLive) : Promise.resolve());
 onReachability(() => { if (apiReachable()) void retryFailed(); });

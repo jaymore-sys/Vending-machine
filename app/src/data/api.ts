@@ -6,7 +6,7 @@ import { db, bump, NOW, TODAY, iso, MS, resetDemo as reset } from './db';
 import type * as T from './types';
 import { inr } from '../lib/format';
 import type { AuthScope, AuthUser } from './auth';
-import { API_BASE, authToken } from './auth';
+import { API_BASE, authToken, refresh, ApiError } from './auth';
 import { send, reload, pinCache, machineExtras, codeCache, markRead } from './live';
 
 const { MIN, HOUR, DAY } = MS;
@@ -21,7 +21,6 @@ export const toSessionUser = (u: AuthUser): SessionUser => ({
 const wait = <X,>(v: X, ms = 250 + Math.random() * 350): Promise<X> => new Promise((res, rej) => setTimeout(() => (Math.random() < session.errorRate ? rej(new Error('Simulated server error')) : res(v)), ms));
 const body = (o: Record<string, unknown>, update: boolean) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [k, v === '' || (typeof v === 'number' && Number.isNaN(v)) ? (update ? null : undefined) : v]).filter(([, v]) => v !== undefined));
 const now = () => Date.now();
-const rid = (n = 14) => Array.from({ length: n }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 export const resetDemo = () => { reset(); };
 
 // ---------- session & scoping ----------
@@ -157,7 +156,7 @@ export async function getMachine(code: string) {
     configs: db.config_versions.filter(c => c.machine_id === m.id).sort((a, b) => b.version_no - a.version_no), history: db.status_history.filter(h => h.machine_id === m.id).slice(-40).reverse(),
     errors: db.machine_errors.filter(e => e.machine_id === m.id).slice(-60).reverse(), alerts: db.alerts.filter(a => a.machine_id === m.id),
     orders: orders.slice(-50).reverse(), refills: db.refill_tasks.filter(t => t.machine_id === m.id).sort((a, b) => b.scheduled_for.localeCompare(a.scheduled_for)), daily,
-    audit: db.audit.filter(a => a.entity_id === m.machine_code).slice(0, 40), updates: db.rollouts.flatMap(r => r.updates.filter(u => u.machine_id === m.id).map(u => ({ ...u, release: db.releases.find(x => x.id === r.release_id)! }))),
+    audit: db.audit.filter(a => a.entity_id === m.machine_code).slice(0, 40),
   });
 }
 
@@ -550,17 +549,32 @@ export const refillPeople = () => db.users.filter(u => u.status === 'active' && 
 export const rolePerms = (r: T.RoleCode) => db.role_permissions[r];
 export const permissions = () => db.permissions;
 
-// ---------- app updates ----------
-export async function listReleases() { return wait({ releases: [...db.releases].reverse(), rollouts: [...db.rollouts].reverse() }); }
-export async function createRelease(r: { version_name: string; version_code: number; size_bytes: number; release_notes: string }) { if (db.releases.some(x => x.version_name === r.version_name || x.version_code === r.version_code)) throw new Error('Version name and code must be unique.'); db.releases.push({ ...r, id: db.releases.length + 1, checksum_sha256: rid(32).toLowerCase() + rid(32).toLowerCase(), status: 'draft', created_by: session.userId ?? 1, created_at: iso(now()) }); audit('release.uploaded', 'app_release', r.version_name); bump(); return wait(true); }
-export async function setReleaseStatus(id: number, status: T.AppRelease['status']) { const r = db.releases.find(x => x.id === id)!; r.status = status; audit(`release.${status}`, 'app_release', r.version_name); bump(); return wait(true); }
-export function rolloutTargets(type: T.Rollout['target_type'], id: number | null) { const sel = db.machines.filter(m => m.status !== 'new' && m.status !== 'retired'); return type === 'all' ? sel : type === 'group' ? sel.filter(m => db.groups.find(g => g.id === id)?.machine_ids.includes(m.id)) : type === 'warehouse' ? sel.filter(m => m.warehouse_id === id) : sel.filter(m => m.id === id); }
-export async function startRollout(release_id: number, target_type: T.Rollout['target_type'], target_id: number | null) {
-  const ms = rolloutTargets(target_type, target_id);
-  const r: T.Rollout = { id: db.rollouts.length + 1, release_id, target_type, target_id, status: 'active', started_by: session.userId ?? 1, started_at: iso(now()), updates: ms.map(m => ({ machine_id: m.id, status: 'pending', error_message: null })) };
-  db.rollouts.push(r); audit('rollout.started', 'app_rollout', String(r.id), null, { machines: ms.length }); bump(); return wait(r);
+// ---------- app updates (Part 9, live) ----------
+export async function listReleases(): Promise<T.AppRelease[]> { return (await send('GET', '/app-releases?sort=-version_code&limit=200')).data; }
+export const getRelease = (id: number): Promise<T.ReleaseDetail> => send('GET', `/app-releases/${id}`);
+export async function updateRelease(id: number, p: { release_notes?: string; status?: 'withdrawn' }): Promise<T.ReleaseDetail> { const r = await send('PATCH', `/app-releases/${id}`, p); bump(); return r; }
+/** Machines a rollout would reach, as far as this user can see (the server decides; retired machines are skipped). */
+export function rolloutTargets(type: T.Rollout['target_type'], id: number | null) { const sel = db.machines.filter(m => m.status !== 'retired'); return type === 'all' ? sel : type === 'group' ? sel.filter(m => db.groups.find(g => g.id === id)?.machine_ids.includes(m.id)) : type === 'warehouse' ? sel.filter(m => m.warehouse_id === id) : sel.filter(m => m.id === id); }
+export async function startRollout(release_id: number, target_type: T.Rollout['target_type'], target_id: number | null): Promise<{ machines_matched: number; queued: number; already_installed: number; already_in_progress: number }> {
+  const key = { group: 'target_group_id', warehouse: 'target_warehouse_id', machine: 'target_machine_id', all: '' }[target_type];
+  const r = await send('POST', '/app-rollouts', { release_id, target_type, ...(key ? { [key]: target_id } : {}) }); bump(); return r;
 }
-export async function setRolloutStatus(id: number, status: T.Rollout['status']) { db.rollouts.find(x => x.id === id)!.status = status; audit(`rollout.${status}`, 'app_rollout', String(id)); bump(); return wait(true); }
+export async function cancelRollout(id: number) { await send('PATCH', `/app-rollouts/${id}`, { status: 'cancelled' }); bump(); }
+/** Upload an APK as a draft release (multipart, up to 150 MB), reporting progress. XHR because fetch can't report upload progress. */
+export async function uploadRelease(f: { file: File; version_name: string; version_code: number; release_notes: string }, onProgress: (pct: number) => void): Promise<T.AppRelease> {
+  const attempt = () => new Promise<{ status: number; body: { error?: { code: string; message: string; request_id?: string } } & T.AppRelease }>((resolve, reject) => {
+    const form = new FormData(); form.append('file', f.file); form.append('version_name', f.version_name); form.append('version_code', String(f.version_code)); if (f.release_notes.trim()) form.append('release_notes', f.release_notes.trim());
+    const x = new XMLHttpRequest(); x.open('POST', `${API_BASE}/admin/app-releases`); x.setRequestHeader('Authorization', 'Bearer ' + (authToken() ?? ''));
+    x.upload.onprogress = e => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
+    x.onload = () => { let b = null; try { b = JSON.parse(x.responseText); } catch { /* no JSON */ } resolve({ status: x.status, body: b }); };
+    x.onerror = () => reject(new ApiError('network', "Can't reach the server. Check your connection and try again.", 0));
+    x.send(form);
+  });
+  let r = await attempt();
+  if (r.status === 401) { await refresh(); onProgress(0); r = await attempt(); }   // token ran out during a long upload: renew once and resend
+  if (r.status >= 200 && r.status < 300) { bump(); return r.body; }
+  const e = r.body?.error; throw new ApiError(e?.code ?? 'upload_failed', e?.message ?? (r.status === 413 ? 'The file is over 150 MB.' : 'Upload failed.'), r.status, e?.request_id);
+}
 
 // ---------- settings, audit, profile ----------
 export async function saveSettings(vals: Record<string, string | number>) { for (const [k, v] of Object.entries(vals)) { const s = db.settings.find(x => x.key === k)!; if (s.value !== v) { audit('setting.updated', 'system_setting', k, { value: s.value }, { value: v }); s.value = v; s.updated_by = session.userId; s.updated_at = iso(now()); } } bump(); return wait(true); }
@@ -573,15 +587,4 @@ export async function changePassword(current_password: string, new_password: str
 export async function simulateSale(_mid: number, _slotId: number, _qty: number, _result: 'success' | 'failed' | 'unknown'): Promise<T.Order> {
   throw new Error('Sales come from the machines. Test sales are no longer made from the dashboard.');
 }
-// ---------- background progress for user-started OTA rollouts (simulated) ----------
-let timer: number | null = null;
-export function startSimulation() {
-  if (timer) return;
-  timer = window.setInterval(() => {
-    let changed = false;
-    for (const r of db.rollouts.filter(x => x.status === 'active')) { for (const u of r.updates) if (u.status === 'pending' && Math.random() < 0.3) { u.status = 'downloading'; changed = true; } else if (u.status === 'downloading' && Math.random() < 0.4) { changed = true; u.status = Math.random() < 0.08 ? 'failed' : 'installed'; if (u.status === 'installed') L.machine(u.machine_id).app_version = db.releases.find(x => x.id === r.release_id)!.version_name; else u.error_message = 'Checksum mismatch'; } if (r.updates.every(u => u.status === 'installed' || u.status === 'failed')) r.status = 'completed'; }
-    if (changed) bump();
-  }, 15000);
-}
-export const liveFeed = { get on() { return timer != null; }, stop() { if (timer) clearInterval(timer); timer = null; } };
 export { NOW, TODAY, DAY, HOUR, MIN };

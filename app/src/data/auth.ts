@@ -66,7 +66,15 @@ async function read<X>(res: Response): Promise<X> {
   }
   return body as X;
 }
-const take = (d: TokenResponse) => { accessToken = d.access_token; return d.user; };
+// Renew the access token a minute before it expires while the dashboard is open, and tell listeners (the live-updates socket
+// must be sent each new token, Part 5). The refresh cookie decides how long a session may last.
+const tokenSubs = new Set<(t: string) => void>(); let renewT = 0;
+export const onToken = (fn: (t: string) => void) => { tokenSubs.add(fn); return () => { tokenSubs.delete(fn); }; };
+const take = (d: TokenResponse) => {
+  accessToken = d.access_token; tokenSubs.forEach(f => f(d.access_token));
+  clearTimeout(renewT); renewT = window.setTimeout(() => { if (accessToken) refresh().catch(() => { /* the next API call handles a lost session */ }); }, Math.max(30, (d.expires_in || 900) - 60) * 1000);
+  return d.user;
+};
 
 export async function login(email: string, password: string): Promise<AuthUser> {
   const res = await send('/admin/auth/login', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
@@ -97,5 +105,5 @@ export const getMe = () => api<AuthUser>('/admin/me');
 /** Ends the server session (clears the cookie). The local session is cleared even if the call fails. */
 export async function logout(): Promise<void> {
   try { await send('/admin/auth/logout', { method: 'POST', credentials: 'include' }); }
-  finally { accessToken = null; }
+  finally { accessToken = null; clearTimeout(renewT); }
 }
