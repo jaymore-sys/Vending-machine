@@ -1,16 +1,16 @@
 // P25 Warehouses, P26 Users, P27 Roles & permissions, P28 App updates, P29 System settings, P30 Audit log, P31 My profile.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { errorText } from '../data/auth';
 import { useParams } from 'react-router';
-import { Plus, Pencil, Users as UsersIcon, Building2, KeyRound, LogOut, Upload, Rocket, Pause, Play, Ban, ChevronDown, Download, Mail, Phone, Sun, Moon, Monitor, Save, LayoutGrid, List, Check } from 'lucide-react';
+import { Plus, Pencil, Users as UsersIcon, Building2, KeyRound, LogOut, Upload, Rocket, Ban, ChevronDown, Download, Mail, Phone, Sun, Moon, Monitor, Save, LayoutGrid, List, Check } from 'lucide-react';
 import { useApp, useData, useAction, resolvedTheme } from '../state/app';
-import { listWarehouses, saveWarehouse, warehouseCodeTaken, assignManagers, listUsers, emailTaken, saveUser, resetRefillerPin, resetUserPassword, changePassword, revokeSession, sessionsOf, setRolePermissions, rolePerms, permissions, listReleases, createRelease, setReleaseStatus, rolloutTargets, startRollout, setRolloutStatus, saveSettings, listAudit, updateProfile, resetDemo, listLedger, placeName, all, L, me } from '../data/api';
+import { listWarehouses, saveWarehouse, warehouseCodeTaken, assignManagers, listUsers, emailTaken, saveUser, resetRefillerPin, resetUserPassword, changePassword, revokeSession, sessionsOf, setRolePermissions, rolePerms, permissions, listReleases, getRelease, updateRelease, uploadRelease, cancelRollout, rolloutTargets, startRollout, saveSettings, listAudit, updateProfile, resetDemo, listLedger, placeName, all, L, me } from '../data/api';
 import type { Warehouse, User, RoleCode, AppRelease, Rollout } from '../data/types';
 import { PageHeader, Tabs, FilterBar, Card, useGo, useQueryState, Link, roleName, roleTone } from '../components/layout';
-import { Button, Status, Pill, Empty, KV, Avatar, Checkbox, Switch, Segmented, CopyField, Sim, SkelCard, label } from '../components/ui';
+import { Button, Status, Pill, Empty, KV, Avatar, Checkbox, Switch, Segmented, CopyField, SkelCard, label } from '../components/ui';
 import { SearchInput, Combobox, MultiSelect, Field, Input, Select, DateRangePicker, presetRange, type RangeState } from '../components/forms';
 import { Modal, Drawer } from '../components/overlays';
 import { DataTable } from '../components/table';
-import { SegBar } from '../components/charts';
 import { inr, num, date, dateTime, ago, bytes, downloadCSV, plural } from '../lib/format';
 import { fadeRows, shake, useLift, switchTheme, gsap, E, reduced } from '../motion';
 
@@ -177,53 +177,70 @@ export function Roles() {
   </>;
 }
 
-// ---------- P28 ----------
+// ---------- P28 · App updates (Part 9, live) ----------
+const targetText = (r: Rollout) => r.target_type === 'all' ? 'All machines' : `${label(r.target_type)}: ${r.target_name ?? (r.target_type === 'group' ? all.groups().find(g => g.id === r.target_group_id)?.name : r.target_type === 'warehouse' ? L.warehouse(r.target_warehouse_id!)?.code : L.machine(r.target_machine_id!)?.machine_code) ?? '—'}`;
 export function AppUpdates() {
-  const run = useAction(); const { confirm } = useApp(); const { data, loading } = useData(listReleases); const [upload, setUpload] = useState(false); const [roll, setRoll] = useState<AppRelease | null>(null); const [open, setOpen] = useState<Rollout | null>(null);
-  const counts = (r: Rollout) => ({ pending: r.updates.filter(u => u.status === 'pending').length, downloading: r.updates.filter(u => u.status === 'downloading').length, installed: r.updates.filter(u => u.status === 'installed').length, failed: r.updates.filter(u => u.status === 'failed').length, rolled_back: r.updates.filter(u => u.status === 'rolled_back').length });
-  const target = (r: Rollout) => r.target_type === 'all' ? 'All machines' : r.target_type === 'group' ? `Group: ${all.groups().find(g => g.id === r.target_id)?.name}` : r.target_type === 'warehouse' ? `Warehouse: ${L.warehouse(r.target_id!).code}` : `Machine: ${L.machine(r.target_id!).machine_code}`;
-  const liveOpen = open ? data?.rollouts.find(r => r.id === open.id) ?? open : null;
+  const { data, loading } = useData(listReleases); const [upload, setUpload] = useState(false); const [roll, setRoll] = useState<AppRelease | null>(null); const [openQ, setOpenQ] = useQueryState('release');
   return <>
-    <PageHeader title="App updates" sub={<>Kiosk app releases and over-the-air rollouts. <Sim what="Simulated OTA" /></>} actions={<Button variant="primary" icon={<Upload size={16} />} onClick={() => setUpload(true)}>Upload release</Button>} />
-    <Card title="Releases" flush><DataTable id="releases" rows={data?.releases} loading={loading} rowKey={r => r.id} cols={[
+    <PageHeader title="App updates" sub="Upload new screen-app versions and send them to the machines over the internet. Each tablet installs when no customer is using it." actions={<Button variant="primary" icon={<Upload size={16} />} disabled={!data} onClick={() => setUpload(true)}>Upload release</Button>} />
+    <Card title="Releases" sub="Tip: roll out to one test machine first, then to the rest" flush><DataTable id="releases" rows={data} loading={loading} rowKey={r => r.id} onRowClick={r => setOpenQ(String(r.id))} cols={[
       { key: 'v', label: 'Version', render: r => <span className="cell__text"><b className="mono">{r.version_name}</b><small>code {r.version_code}</small></span>, sort: r => r.version_code, optional: false },
-      { key: 's', label: 'Size', render: r => bytes(r.size_bytes), num: true }, { key: 'c', label: 'Checksum', render: r => <span className="mono" style={{ fontSize: 11 }}>{r.checksum_sha256.slice(0, 16)}…</span>, hideMobile: true },
-      { key: 'n', label: 'Notes', render: r => <span style={{ whiteSpace: 'normal', display: 'block', maxWidth: 320 }}>{r.release_notes}</span> },
-      { key: 'st', label: 'Status', render: r => <Status s={r.status} /> }, { key: 'at', label: 'Created', render: r => date(r.created_at), sort: r => r.created_at },
-      { key: 'a', label: '', render: r => <span className="row" style={{ gap: 4 }}>{r.status === 'draft' && <Button size="sm" onClick={() => run(() => setReleaseStatus(r.id, 'released'), `${r.version_name} released`)}>Release</Button>}{r.status === 'released' && <><Button size="sm" variant="primary" icon={<Rocket size={14} />} onClick={() => setRoll(r)}>Roll out</Button><Button size="sm" variant="ghost" onClick={async () => { if (await confirm({ title: `Withdraw ${r.version_name}?`, text: 'No new rollouts can use it.', danger: true, confirmLabel: 'Withdraw' })) run(() => setReleaseStatus(r.id, 'withdrawn'), 'Release withdrawn'); }}>Withdraw</Button></>}</span>, optional: false },
-    ]} /></Card>
-    <Card className="mt" title="Rollouts">{data?.rollouts.length ? <div className="stack-sm">{data.rollouts.map(r => { const c = counts(r), rel = data.releases.find(x => x.id === r.release_id)!; return <div key={r.id} className="card card--tint" style={{ padding: 16, display: 'grid', gap: 10 }}>
-      <div className="row row--between row--wrap"><span className="row"><Rocket size={18} /><b className="mono">{rel.version_name}</b><span className="muted">→ {target(r)}</span><Status s={r.status} /></span><span className="row">{r.status === 'active' && <Button size="sm" icon={<Pause size={14} />} onClick={() => run(() => setRolloutStatus(r.id, 'paused'), 'Rollout paused')}>Pause</Button>}{r.status === 'paused' && <Button size="sm" icon={<Play size={14} />} onClick={() => run(() => setRolloutStatus(r.id, 'active'), 'Rollout resumed')}>Resume</Button>}{['active', 'paused'].includes(r.status) && <Button size="sm" variant="danger" icon={<Ban size={14} />} onClick={async () => { if (await confirm({ title: 'Cancel rollout?', danger: true, confirmLabel: 'Cancel rollout' })) run(() => setRolloutStatus(r.id, 'cancelled'), 'Rollout cancelled'); }}>Cancel</Button>}<Button size="sm" variant="ghost" onClick={() => setOpen(r)}>Machines</Button></span></div>
-      <SegBar parts={[{ label: 'Installed', value: c.installed, color: 'var(--good)' }, { label: 'Downloading', value: c.downloading, color: 'var(--s6)' }, { label: 'Pending', value: c.pending, color: 'var(--bar-hi)' }, { label: 'Failed', value: c.failed, color: 'var(--bad)' }, { label: 'Rolled back', value: c.rolled_back, color: 'var(--warn)' }]} />
-      <span className="muted" style={{ fontSize: 12 }}>Started {ago(r.started_at)} by {L.user(r.started_by)?.full_name} · progress updates every 30 s (simulated)</span>
-    </div>; })}</div> : <Empty icon={<Rocket size={22} />} title="No rollouts yet" />}</Card>
-    <UploadRelease open={upload} onClose={() => setUpload(false)} />
+      { key: 'n', label: 'Notes', render: r => <span style={{ whiteSpace: 'normal', display: 'block', maxWidth: 320 }}>{r.release_notes || '—'}</span> },
+      { key: 'st', label: 'Status', render: r => <Status s={r.status} /> },
+      { key: 'i', label: 'Installed', render: r => `${num(r.machines_installed ?? 0)} / ${num(r.machines_targeted ?? 0)}`, num: true },
+      { key: 'run', label: 'Running now', render: r => num(r.machines_running ?? 0), num: true, hideMobile: true },
+      { key: 's', label: 'Size', render: r => bytes(r.size_bytes), num: true, hideMobile: true },
+      { key: 'by', label: 'Uploaded', render: r => <span className="cell__text">{r.created_by_name ?? '—'}<small>{date(r.created_at)}</small></span>, sort: r => r.created_at },
+      { key: 'a', label: '', render: r => r.status !== 'withdrawn' && <Button size="sm" variant="primary" icon={<Rocket size={14} />} onClick={e => { e.stopPropagation(); setRoll(r); }}>Roll out</Button>, optional: false },
+    ]} empty={<Empty icon={<Rocket size={22} />} title="No releases yet" text="Upload the first screen-app APK. Nothing is sent to machines until you roll it out." />} /></Card>
+    <UploadRelease open={upload} onClose={() => setUpload(false)} newest={Math.max(0, ...(data ?? []).map(r => r.version_code))} />
     <RolloutModal rel={roll} onClose={() => setRoll(null)} />
-    <Drawer wide open={!!open} onClose={() => setOpen(null)} title="Rollout machines" sub={liveOpen && target(liveOpen)}>{liveOpen && <DataTable id="rollout-machines" rows={liveOpen.updates} rowKey={u => u.machine_id} cols={[{ key: 'm', label: 'Machine', render: u => <Link to={`/machines/${L.machine(u.machine_id).machine_code}/device`} className="mono">{L.machine(u.machine_id).machine_code}</Link>, optional: false }, { key: 'n', label: 'Name', render: u => L.machine(u.machine_id).name }, { key: 'v', label: 'App now', render: u => <span className="mono">{L.machine(u.machine_id).app_version}</span> }, { key: 's', label: 'Status', render: u => <span className="row" style={{ gap: 6 }}>{u.status === 'downloading' && <span className="spin" />}<Status s={u.status} /></span>, sort: u => u.status }, { key: 'e', label: 'Error', render: u => u.error_message ?? '—' }]} />}</Drawer>
+    <ReleaseDrawer id={openQ ? +openQ : null} onClose={() => setOpenQ('')} onRoll={setRoll} />
   </>;
 }
-function UploadRelease({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const run = useAction(); const [v, setV] = useState({ version_name: '', version_code: 0, release_notes: '' }); const [file, setFile] = useState<File | null>(null); const [err, setErr] = useState<Record<string, string>>({}); const [pct, setPct] = useState(0); const bar = useRef<HTMLElement>(null);
-  useEffect(() => { if (open) { setV({ version_name: '', version_code: 0, release_notes: '' }); setFile(null); setErr({}); setPct(0); } }, [open]);
-  const save = async () => { const e: Record<string, string> = {}; if (!/^\d+\.\d+\.\d+$/.test(v.version_name)) e.name = 'Use semantic version, e.g. 2.4.0.'; if (!(v.version_code > 0)) e.code = 'Enter a positive version code.'; if (!file) e.file = 'Choose an APK file.'; else if (!/\.apk$/i.test(file.name)) e.file = 'Only .apk files.'; if (!v.release_notes.trim()) e.notes = 'Add release notes.'; setErr(e); if (Object.keys(e).length) return;
-    const st = { p: 0 }; await new Promise<void>(res => { if (reduced()) { res(); return; } gsap.to(st, { p: 100, duration: 1.4, ease: E.inOut, onUpdate: () => setPct(Math.round(st.p)), onComplete: res }); });
-    if (await run(() => createRelease({ ...v, size_bytes: file!.size }), `${v.version_name} uploaded as draft (simulated storage)`)) onClose(); };
-  return <Modal open={open} onClose={onClose} title="Upload release" sub={<Sim what="Simulated upload" />} foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={pct > 0 && pct < 100} onClick={save}>Upload</Button></>}>
-    <div className="form"><div className="form__grid"><Field label="Version name" required error={err.name}><Input className="mono" value={v.version_name} invalid={!!err.name} onChange={e => setV({ ...v, version_name: e.target.value })} placeholder="2.4.0" /></Field><Field label="Version code" required error={err.code}><Input type="number" value={v.version_code || ''} invalid={!!err.code} onChange={e => setV({ ...v, version_code: +e.target.value })} /></Field></div>
-      <Field label="APK file" required error={err.file}><label className="upload" style={{ cursor: 'pointer', minHeight: 90 }}><Upload size={20} /><b style={{ color: 'var(--ink)' }}>{file ? `${file.name} · ${bytes(file.size)}` : 'Choose APK'}</b><input type="file" accept=".apk,application/vnd.android.package-archive" hidden onChange={e => setFile(e.target.files?.[0] ?? null)} /></label></Field>
-      {pct > 0 && <span className="meter meter--info" role="progressbar" aria-valuenow={pct}><i ref={bar} style={{ transform: `scaleX(${pct / 100})` }} /></span>}
-      <Field label="Release notes" required error={err.notes}><textarea className="textarea" value={v.release_notes} aria-invalid={!!err.notes || undefined} onChange={e => setV({ ...v, release_notes: e.target.value })} /></Field></div>
+function ReleaseDrawer({ id, onClose, onRoll }: { id: number | null; onClose: () => void; onRoll: (r: AppRelease) => void }) {
+  const run = useAction(); const { confirm } = useApp(); const { data: r, loading } = useData(() => (id ? getRelease(id) : Promise.resolve(null)), [id]); const [notes, setNotes] = useState<string | null>(null);
+  useEffect(() => setNotes(null), [id]);
+  return <Drawer wide open={!!id} onClose={onClose} title={r ? `Release ${r.version_name}` : 'Release'} sub={r && <span className="row" style={{ gap: 8 }}><Status s={r.status} />code {r.version_code}</span>}
+    foot={r && r.status !== 'withdrawn' && <><Button variant="danger" icon={<Ban size={15} />} onClick={async () => { if (await confirm({ title: `Withdraw ${r.version_name}?`, text: "Its rollouts stop: machines that haven't started it won't get it. Machines that already installed it keep it (to undo, release a fixed version with a higher version code). A withdrawn release can't be rolled out again.", danger: true, confirmLabel: 'Withdraw' })) run(() => updateRelease(r.id, { status: 'withdrawn' }), `${r.version_name} withdrawn`); }}>Withdraw</Button><Button variant="primary" icon={<Rocket size={16} />} onClick={() => onRoll(r)}>Roll out</Button></>}>
+    {!r ? (loading ? <SkelCard /> : null) : <div className="stack">
+      <KV rows={[['Size', bytes(r.size_bytes)], ['SHA-256', <span className="mono" style={{ fontSize: 11, wordBreak: 'break-all' }}>{r.checksum_sha256}</span>], ['Uploaded', `${r.created_by_name ?? '—'} · ${dateTime(r.created_at)}`], ['Installed', `${num(r.machines_installed ?? r.machines.filter(m => m.status === 'installed').length)} of ${num(r.machines_targeted ?? r.machines.length)} machines sent to`], ...(r.download_url ? [['APK', <a href={r.download_url} className="btn btn--link btn--sm" download><Download size={14} />Download</a>] as [string, ReactNode]] : [])]} />
+      <Field label="Release notes" hint="Up to 2000 characters"><textarea className="textarea" maxLength={2000} value={notes ?? r.release_notes ?? ''} onChange={e => setNotes(e.target.value)} disabled={r.status === 'withdrawn'} /></Field>
+      {notes !== null && notes !== (r.release_notes ?? '') && <div className="row"><Button size="sm" variant="primary" icon={<Save size={14} />} onClick={async () => { if (await run(() => updateRelease(r.id, { release_notes: notes }), 'Notes saved')) setNotes(null); }}>Save notes</Button><Button size="sm" variant="ghost" onClick={() => setNotes(null)}>Discard</Button></div>}
+      <Card title="Rollouts" sub="Each machine gets the update at once, or when it next comes online">{r.rollouts.length ? <div className="stack-sm">{r.rollouts.map(o => <div key={o.id} className="row row--between row--wrap"><span className="row"><Rocket size={16} /><b>{targetText(o)}</b><Status s={o.status} />{o.created_at && <span className="muted" style={{ fontSize: 12 }}>{ago(o.created_at)}</span>}</span>
+        {o.status === 'active' && <Button size="sm" variant="danger" icon={<Ban size={14} />} onClick={async () => { if (await confirm({ title: 'Cancel this rollout?', text: "Machines that haven't started it won't get it; machines already installing finish.", danger: true, confirmLabel: 'Cancel rollout' })) run(() => cancelRollout(o.id), 'Rollout cancelled'); }}>Cancel rollout</Button>}</div>)}</div> : <Empty icon={<Rocket size={22} />} title="Not rolled out yet" text="It's a draft until the first rollout." />}</Card>
+      <Card title="Machines" flush><DataTable id="release-machines" rows={r.machines} rowKey={m => `${m.rollout_id}-${m.machine_id}`} cols={[
+        { key: 'm', label: 'Machine', render: m => <Link to={`/machines/${m.machine_code}/device`} className="mono">{m.machine_code}</Link>, sort: m => m.machine_code, optional: false }, { key: 'n', label: 'Name', render: m => m.name },
+        { key: 'v', label: 'App now', render: m => <span className="mono">{m.app_version || '—'}</span> }, { key: 'c', label: 'Connection', render: m => <Status s={m.connectivity} /> },
+        { key: 's', label: 'Update', render: m => <span className="cell__text"><Status s={m.status} />{m.status === 'pending' && <small>Waiting: offline, busy with a customer, or installing</small>}{m.error_message && <small style={{ color: 'var(--bad)' }}>{m.error_message}. Roll out again to retry.</small>}</span>, sort: m => m.status },
+        { key: 'u', label: 'Updated', render: m => ago(m.updated_at), sort: m => m.updated_at, hideMobile: true },
+      ]} empty={<Empty title="Not sent to any machine yet" />} /></Card>
+    </div>}
+  </Drawer>;
+}
+function UploadRelease({ open, onClose, newest }: { open: boolean; onClose: () => void; newest: number }) {
+  const { toast } = useApp(); const [v, setV] = useState({ version_name: '', version_code: 0, release_notes: '' }); const [file, setFile] = useState<File | null>(null); const [err, setErr] = useState<Record<string, string>>({}); const [pct, setPct] = useState<number | null>(null);
+  useEffect(() => { if (open) { setV({ version_name: '', version_code: newest + 1, release_notes: '' }); setFile(null); setErr({}); setPct(null); } }, [open, newest]);
+  const busy = pct !== null;
+  const save = async () => { const e: Record<string, string> = {}; if (!v.version_name.trim() || /\s/.test(v.version_name.trim())) e.name = "Enter the app's versionName exactly, e.g. 0.3.0."; if (!Number.isInteger(v.version_code) || v.version_code <= newest) e.code = `Must be a whole number higher than ${newest} (the newest release). Android never installs a lower one over a higher one.`; if (!file) e.file = 'Choose an APK file.'; else if (!/\.apk$/i.test(file.name)) e.file = 'Only .apk files.'; else if (file.size > 150 * 1024 * 1024) e.file = 'The file is over 150 MB.'; setErr(e); if (Object.keys(e).length) return;
+    setPct(0); try { const r = await uploadRelease({ file: file!, version_name: v.version_name.trim(), version_code: v.version_code, release_notes: v.release_notes }, setPct); toast(`${r.version_name} uploaded as a draft. Roll it out when ready.`); onClose(); } catch (x) { toast(errorText(x), { tone: 'bad' }); setPct(null); } };
+  return <Modal open={open} onClose={() => !busy && onClose()} title="Upload release" sub="Saved as a draft; nothing is sent to machines yet" foot={<><Button onClick={onClose} disabled={busy}>Cancel</Button><Button variant="primary" icon={<Upload size={16} />} loading={busy} onClick={save}>Upload</Button></>}>
+    <div className="form"><div className="form__grid"><Field label="Version name" required error={err.name} hint="Exactly the app's versionName"><Input className="mono" value={v.version_name} invalid={!!err.name} onChange={e => setV({ ...v, version_name: e.target.value })} placeholder="0.3.0" disabled={busy} /></Field><Field label="Version code" required error={err.code} hint={`Higher than ${newest}`}><Input type="number" min={newest + 1} step={1} value={v.version_code || ''} invalid={!!err.code} onChange={e => setV({ ...v, version_code: +e.target.value })} disabled={busy} /></Field></div>
+      <Field label="APK file" required error={err.file} hint="Up to 150 MB"><label className="upload" style={{ cursor: busy ? 'default' : 'pointer', minHeight: 90 }}><Upload size={20} /><b style={{ color: 'var(--ink)' }}>{file ? `${file.name} · ${bytes(file.size)}` : 'Choose APK'}</b><input type="file" accept=".apk,application/vnd.android.package-archive" hidden disabled={busy} onChange={e => setFile(e.target.files?.[0] ?? null)} /></label></Field>
+      {busy && <div className="stack-sm"><span className="meter meter--info" role="progressbar" aria-label="Upload progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ transform: `scaleX(${pct / 100})` }} /></span><span className="muted" style={{ fontSize: 12 }}>{pct < 100 ? `Uploading… ${pct}%` : 'Checking the file on the server…'}</span></div>}
+      <Field label="Release notes" hint="Optional, up to 2000 characters"><textarea className="textarea" maxLength={2000} value={v.release_notes} onChange={e => setV({ ...v, release_notes: e.target.value })} disabled={busy} /></Field></div>
   </Modal>;
 }
 function RolloutModal({ rel, onClose }: { rel: AppRelease | null; onClose: () => void }) {
-  const run = useAction(); const [type, setType] = useState<Rollout['target_type']>('group'); const [tid, setTid] = useState<number | null>(null);
-  useEffect(() => { if (rel) { setType('group'); setTid(null); } }, [rel]);
+  const run = useAction(); const [type, setType] = useState<Rollout['target_type']>('machine'); const [tid, setTid] = useState<number | null>(null);
+  useEffect(() => { if (rel) { setType('machine'); setTid(null); } }, [rel]);
   const n = type === 'all' || tid ? rolloutTargets(type, tid).length : 0;
   const opts = type === 'group' ? all.groups().map(g => ({ value: g.id, label: g.name })) : type === 'warehouse' ? all.warehouses().map(w => ({ value: w.id, label: w.name, sub: w.code })) : rolloutTargets('all', null).map(m => ({ value: m.id, label: m.machine_code, sub: m.name }));
-  return <Modal open={!!rel} onClose={onClose} title={`Roll out ${rel?.version_name}`} sub="Start with a small group, then widen" foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" icon={<Rocket size={16} />} disabled={!n} onClick={async () => { if (await run(() => startRollout(rel!.id, type, type === 'all' ? null : tid), `Rollout started on ${plural(n, 'machines')} (simulated)`)) onClose(); }}>Start rollout ({n})</Button></>}>
-    <div className="form"><Field label="Target"><Segmented label="Target" full value={type} onChange={x => { setType(x); setTid(null); }} options={[{ value: 'group', label: 'Group' }, { value: 'warehouse', label: 'Warehouse' }, { value: 'machine', label: 'Machine' }, { value: 'all', label: 'All' }]} /></Field>
+  const go = () => run(() => startRollout(rel!.id, type, type === 'all' ? null : tid), x => `Sent to ${plural(x.queued, 'machines')}${x.already_installed ? ` · ${x.already_installed} already have it` : ''}${x.already_in_progress ? ` · ${x.already_in_progress} already installing` : ''}`);
+  return <Modal open={!!rel} onClose={onClose} title={`Roll out ${rel?.version_name}`} sub="Start with one test machine, then widen" foot={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" icon={<Rocket size={16} />} disabled={!n} onClick={async () => { if (await go()) onClose(); }}>Send to {plural(n, 'machines')}</Button></>}>
+    <div className="form"><Field label="Send to"><Segmented label="Send to" full value={type} onChange={x => { setType(x); setTid(null); }} options={[{ value: 'machine', label: 'Machine' }, { value: 'group', label: 'Group' }, { value: 'warehouse', label: 'Warehouse' }, { value: 'all', label: 'All' }]} /></Field>
       {type !== 'all' && <Field label={label(type)} required><Combobox value={tid} onChange={setTid} options={opts} placeholder={`Choose ${type}`} /></Field>}
-      <p className="muted" style={{ fontSize: 13 }}>{n} eligible machines (new and retired machines are skipped).</p></div>
+      <p className="muted" style={{ fontSize: 13 }}>{n} machines you can see (retired machines are skipped). Offline machines get it when they next come online; machines that already run this version are left alone.</p></div>
   </Modal>;
 }
 

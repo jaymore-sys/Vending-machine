@@ -6,12 +6,12 @@ import { useApp, useData, useAction } from '../state/app';
 import { getMachine, setMachineStatus, issueCommand, commandLabel, issueServiceCode, revokeServiceCode, generatePin, revokeDevice, updateMachine, codeTaken, serialTaken, all, can, L, listAudit } from '../data/api';
 import type { CommandType, RefillTask } from '../data/types';
 import { PageHeader, Tabs, TabPanel, Card, Kpi, useGo, useQueryState, Link } from '../components/layout';
-import { Button, Status, Pill, LiveDot, KV, Empty, ErrorState, SkelCard, SkelKpis, Avatar, CopyField, Countdown, Sim, Meter, fillTone, Switch, label, IconButton } from '../components/ui';
+import { Button, Status, Pill, LiveDot, KV, Empty, ErrorState, SkelCard, SkelKpis, Avatar, CopyField, Countdown, Meter, fillTone, Switch, label, IconButton } from '../components/ui';
 import { Field, Input, Combobox, MultiSelect, Select, DateRangePicker, presetRange, type RangeState } from '../components/forms';
 import { Modal, MenuButton } from '../components/overlays';
 import { DataTable } from '../components/table';
 import { BarChart, SegBar, Ring, Gantt } from '../components/charts';
-import { inr, num, pct, date, dateTime, ago, dayMonth, time, downloadCSV, bytes, plural } from '../lib/format';
+import { inr, num, pct, date, dateTime, ago, dayMonth, time, downloadCSV, plural } from '../lib/format';
 import { SlotsTab, InventoryTab } from './MachineSlots';
 import { AlertsView } from './Alerts';
 import { OrdersView } from './Sales';
@@ -200,7 +200,7 @@ function Device({ d }: { d: MD }) {
       {d.devices.filter(x => x.status === 'revoked').length > 0 && <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>{d.devices.filter(x => x.status === 'revoked').length} earlier device(s) revoked.</p>}
     </Card>
   </div>
-    <Card title="App updates for this machine" sub={<Sim what="Simulated OTA" />}><DataTable id="machine-updates" rows={d.updates} rowKey={u => `${u.release.id}-${u.machine_id}`} cols={[{ key: 'v', label: 'Release', render: u => <b className="mono">{u.release.version_name}</b>, optional: false }, { key: 'size', label: 'Size', render: u => bytes(u.release.size_bytes) }, { key: 's', label: 'Status', render: u => <Status s={u.status} /> }, { key: 'err', label: 'Error', render: u => u.error_message ?? '—' }]} empty={<Empty title="No updates sent to this machine" />} /></Card>
+    <Card title="Screen app" sub="Version reported by the tablet; new versions are sent from App updates"><div className="row row--between row--wrap"><KV rows={[['Running version', <span className="mono">{m.app_version || '—'}</span>]]} />{can('releases.manage') && <Link to="/admin/app-updates" className="btn btn--sm">Open App updates</Link>}</div></Card>
   </div>;
 }
 

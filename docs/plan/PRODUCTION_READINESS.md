@@ -9,6 +9,8 @@ Status key: ⏳ planned · 🔧 in progress · ✅ done
 
 ## 1. Load data in pages, not all at sign-in ⏳
 
+**Note (18 Dec 2026).** The Parts 1–9 document says the home-page summary and reports endpoints come later, so the home figures stay computed in the browser until then; the lists can move to server paging now.
+
 **Problem today.** After sign-in `src/data/live.ts` downloads every order, payment, refund, stock receipt, ledger line, adjustment and refill task, plus details for each. Sign-in already takes about 10 s with test data; it grows with every sale and every client.
 
 **What changes**
@@ -31,7 +33,7 @@ Status key: ⏳ planned · 🔧 in progress · ✅ done
 
 ---
 
-## 2. Remove demo leftovers ⏳
+## 2. Remove demo leftovers 🔧 (app-update simulation removed 18 Dec 2026; the rest waits for settings, audit log and reports)
 
 **What changes**
 - Machine → Service tab: remove "Simulated sale" (real machines now create real orders).

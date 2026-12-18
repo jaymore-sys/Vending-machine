@@ -13,7 +13,7 @@ export interface DB {
   users: T.User[]; sessions: T.Session[]; warehouses: T.Warehouse[]; locations: T.Location[]; groups: T.MachineGroup[];
   models: T.MachineModel[]; machines: T.Machine[]; slots: T.Slot[]; config_versions: T.ConfigVersion[]; devices: T.Device[];
   pairing_codes: T.PairingCode[]; status_history: T.StatusHistory[]; commands: T.Command[]; service_codes: T.ServiceCode[];
-  service_sessions: T.ServiceSession[]; releases: T.AppRelease[]; rollouts: T.Rollout[]; brands: T.Brand[]; categories: T.Category[];
+  service_sessions: T.ServiceSession[]; brands: T.Brand[]; categories: T.Category[];
   products: T.Product[]; batches: T.Batch[]; price_history: T.PriceHistory[]; warehouse_inventory: T.WarehouseInv[];
   refiller_inventory: T.RefillerInv[]; receipts: T.Receipt[]; adjustments: T.Adjustment[]; ledger: T.Ledger[]; refill_tasks: T.RefillTask[];
   orders: T.Order[]; refunds: T.Refund[]; alerts: T.Alert[]; machine_errors: T.MachineError[]; audit: T.Audit[]; settings: T.Setting[];
@@ -62,7 +62,7 @@ function seed(): DB {
       { id: 2, name: 'Cold 32', manufacturer: 'Generic', board_type: 'MDB', tray_count: 4, total_slot_positions: 32, notes: 'Refrigerated, 4–8 °C', status: 'active', kind: 'cold', layout: layout(4, 8, 7) },
       { id: 3, name: 'Snack 40', manufacturer: 'Generic', board_type: 'MDB', tray_count: 5, total_slot_positions: 40, notes: 'Ambient snacks', status: 'active', kind: 'snack', layout: layout(5, 8, 10) },
     ],
-    machines: [], slots: [], devices: [], pairing_codes: [], status_history: [], config_versions: [], commands: [], service_codes: [], service_sessions: [], releases: [], rollouts: [],
+    machines: [], slots: [], devices: [], pairing_codes: [], status_history: [], config_versions: [], commands: [], service_codes: [], service_sessions: [],
     brands: [], categories: CATS.map((name, i) => ({ id: i + 1, name, sort_order: i + 1, status: 'active' })), products: [], batches: [], price_history: [],
     warehouse_inventory: [], refiller_inventory: [], receipts: [], adjustments: [], ledger: [], refill_tasks: [], orders: [], refunds: [], alerts: [], machine_errors: [], audit: [],
     settings: SETTINGS.map(([key, value, description]) => ({ key, value, description, updated_by: null, updated_at: t })),

@@ -1,8 +1,8 @@
 // App-wide state: session (real sign-in via data/auth.ts), warehouse context, UI prefs, toasts, confirm dialogs, data hook.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { session, startSimulation, toSessionUser, type SessionUser } from '../data/api';
+import { session, toSessionUser, type SessionUser } from '../data/api';
 import * as auth from '../data/auth';
-import { loadAll, liveReady, startPolling, stopPolling } from '../data/live';
+import { loadAll, liveReady, startLive, stopLive, onLiveEvent } from '../data/live';
 import { clearLive } from '../data/db';
 import { subscribe, dbVersion, setSaveErrorHandler } from '../data/db';
 
@@ -52,9 +52,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setAuthStatus(su ? 'in' : 'out'); if (su) setAuthNotice(null);
   }, []);
   useEffect(() => { sessionStorage.removeItem('vt24:user'); let live = true; restoreSession().then(u => { if (live) apply(u); }); return () => { live = false; }; }, [apply]);
-  useEffect(() => { if (user) startSimulation(); }, [user]);
   // alerts, machine status and sales refresh every minute until the API's live-updates channel exists
-  useEffect(() => { if (!user) return; startPolling(); return stopPolling; }, [user?.id]);
+  // live updates from the server (Part 5) while signed in; a new alert shows a toast at once
+  useEffect(() => { if (!user) return; startLive(); return stopLive; }, [user?.id]);
   const signIn = useCallback(async (email: string, password: string) => {
     const u = await auth.login(email, password); void loadAll(u.permissions); restoring = Promise.resolve(u);
     return { user: toSessionUser(u), commit: () => { sessionStorage.removeItem('vt24:wh'); session.warehouseId = null; setWh(null); apply(u); } };
@@ -66,6 +66,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const tid = useRef(0);
   const dismissToast = useCallback((id: number) => { setToasts(ts => ts.map(t => (t.id === id ? { ...t, closing: true } : t))); setTimeout(() => setToasts(ts => ts.filter(t => t.id !== id)), 260); }, []);
   const toast = useCallback((text: string, o: Partial<Omit<Toast, 'id' | 'text'>> = {}) => { const id = ++tid.current; setToasts(ts => [...ts.slice(-2), { id, text, tone: o.tone ?? 'good', action: o.action }]); setTimeout(() => dismissToast(id), o.action ? 5200 : 2800); }, [dismissToast]);
+  useEffect(() => onLiveEvent(e => { if (e.event === 'alert.created' && e.data.title) toast(String(e.data.title), { tone: e.data.severity === 'critical' ? 'bad' : 'warn' }); }), [toast]);
   useEffect(() => setSaveErrorHandler(() => toast('Browser storage is full — your latest changes were not saved. Remove product images or reset data in System settings.', { tone: 'bad' })), [toast]);
   const confirm = useCallback((c: ConfirmReq) => new Promise<string | false>(resolve => setConfirmReq({ ...c, resolve })), []);
   const closeConfirm = useCallback((v: string | false) => setConfirmReq(r => { r?.resolve(v); return null; }), []);

@@ -43,9 +43,11 @@ export type CommandType = 'sync_config' | 'maintenance_on' | 'set_temperature' |
 export interface Command { id: string; machine_id: ID; command_type: CommandType; payload: Record<string, unknown>; status: 'pending' | 'delivered' | 'done' | 'failed' | 'expired'; issued_by: ID; issued_at: ISO; delivered_at: ISO | null; completed_at: ISO | null; result: string | null }
 export interface ServiceCode { id: ID; machine_id: ID; code: string; purpose: 'service' | 'kiosk_exit'; issued_to_user_id: ID | null; issued_by: ID; issued_at: ISO; expires_at: ISO; used_at: ISO | null; revoked_at: ISO | null }
 export interface ServiceSession { id: ID; machine_id: ID; user_id: ID | null; user_name?: string | null; login_method: 'refiller_pin' | 'access_code'; started_at: ISO; ended_at: ISO | null; end_reason: 'logout' | 'timeout' | null; actions: string[] }
-export interface AppRelease { id: ID; version_name: string; version_code: number; size_bytes: number; checksum_sha256: string; release_notes: string; status: 'draft' | 'released' | 'withdrawn'; created_by: ID; created_at: ISO }
-export type UpdateStatus = 'pending' | 'downloading' | 'installed' | 'failed' | 'rolled_back';
-export interface Rollout { id: ID; release_id: ID; target_type: 'all' | 'group' | 'warehouse' | 'machine'; target_id: ID | null; status: 'active' | 'paused' | 'completed' | 'cancelled'; started_by: ID; started_at: ISO; updates: { machine_id: ID; status: UpdateStatus; error_message: string | null }[] }
+/** Part 9 (API): a screen-app version. Counts come with the list. */
+export interface AppRelease { id: ID; version_name: string; version_code: number; size_bytes: number; checksum_sha256: string; release_notes: string | null; status: 'draft' | 'released' | 'withdrawn'; download_url?: string; created_by: ID; created_by_name?: string; created_at: ISO; machines_targeted?: number; machines_installed?: number; machines_running?: number }
+export interface Rollout { id: ID; release_id: ID; target_type: 'all' | 'group' | 'warehouse' | 'machine'; target_group_id?: ID | null; target_warehouse_id?: ID | null; target_machine_id?: ID | null; target_name?: string | null; status: 'active' | 'completed' | 'cancelled'; created_at?: ISO; created_by_name?: string }
+export interface ReleaseMachine { machine_id: ID; machine_code: string; name: string; app_version: string | null; connectivity: string; rollout_id: ID; status: 'pending' | 'installed' | 'failed'; error_message: string | null; updated_at: ISO }
+export interface ReleaseDetail extends AppRelease { rollouts: Rollout[]; machines: ReleaseMachine[] }
 
 export interface Brand { id: ID; name: string; status: 'active' | 'inactive' }
 export interface Category { id: ID; name: string; sort_order: number; status: 'active' | 'inactive' }
