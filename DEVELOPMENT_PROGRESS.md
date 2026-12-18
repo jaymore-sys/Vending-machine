@@ -97,7 +97,7 @@
 - **18 Dec 2026** — Fixed the 7 "do it now" audit items (`docs/AUDIT_2026-12-18.md`):
   - Slot editor: a product put into a slot starts at its own default price (capped at MRP), not the slot's old price; re-picking the same product keeps the price. The Publish dialog lists every price change (`startPrice` in `api.ts`).
   - Reports: sales by product / location / machine count each order once and split an order between products by its lines (was: the whole order total added to every product). "Net sales" shows gross, processed refunds and net. "Machine-wise product sales / quantity" and "Combined transactions" show their own data. "(days)" and "(month)" reports add a Day / Month column. Refund, refilling and machine-movement reports respect the end date. Report times shown in IST (were UTC).
-  - Service codes: Revoke needs `machines.service_codes`, like Issue (client admins could issue but not revoke).
+  - Service codes: **on hold** (user, 18 Dec: wait for internal approval, don't deploy). Revoke still needs `machines.command`, so clients can issue codes but not revoke them. The one-word change is in commit 9aa6d2c if approved.
   - Receipt: "Print or save PDF" prints the receipt in the dialog (`@media print`); the old popup was blocked by the site's CSP and did nothing.
   - Refill: Complete stops when saving the loaded quantities fails.
   - Copy planogram: copies motor to motor (`slot_no`) and lists only machines of the same model.
