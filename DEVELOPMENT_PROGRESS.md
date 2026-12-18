@@ -78,3 +78,9 @@
   - Model layouts follow the motor-number rule: editor rewritten (motors per tray up to 20, per-tray double coil, slot names A1… with motor numbers, saves total motors not slot count, JSON import); new-machine wizard and "Apply model default layout" match slots by motor number. Created model "Base 6-tray" from the JSON (45 slots / 60 motors, verified against the database).
   - Machines now sell and report: alerts, machine status and sales re-read every 60 s while the tab is visible (until the WebSocket); order details cached by `updated_at`, newest 200 only. "Set temperature" / "Upload logs" disabled with "Not supported by the tablet yet".
   - QA (local build, real API): 13/13 — real alerts, machine errors, ORD- orders; service code issued and revoked on VM-QA-01; base model import saved and read back identical; no failed calls or page errors.
+- **18 Dec 2026** — Client decision: other operators get the **Admin (client)** role only, never Administrator. Checked with a QA client user (Admin role, Test Warehouse only) against the real API and through every screen:
+  - Private per client (API filters them): warehouses, machines, locations, groups, stock, refills, orders, payments, refunds, alerts. Another warehouse's machine opens as "not in your scope". No leaks found.
+  - Shared by everyone: products, brands, categories, machine models (catalogue is global in the API).
+  - Admin can't add machines, products, users, stock or refill tasks, or start refunds; Valencia's team does those for the client.
+  - Fixed for this role: "Issue code" needs `machines.service_codes` (was `machines.command`, so the API refused it); "Add location" / Edit hidden without `machines.edit`; alert Assign hidden without `users.view`; the users, roles and service-code lists are no longer requested when the role can't view them (no 403s).
+  - QA (real API): 8/8 — client and Administrator, no refused calls, no page errors.

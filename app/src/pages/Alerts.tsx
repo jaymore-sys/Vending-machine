@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router';
 import { Check, CheckCheck, UserPlus, ExternalLink, TriangleAlert, Truck, RotateCcw, Cpu, Thermometer, Undo2, CreditCard, PackageX, Clock } from 'lucide-react';
 import { useApp, useData, useAction } from '../state/app';
-import { listAlerts, alertAction, L, all, machineScope, resetSlotFailures, markPaymentReviewed, machineErrorsFor } from '../data/api';
+import { listAlerts, alertAction, can, L, all, machineScope, resetSlotFailures, markPaymentReviewed, machineErrorsFor } from '../data/api';
 import type { Alert, AlertType, Severity } from '../data/types';
 import { PageHeader, Tabs, FilterBar, useGo, useQueryState, Link } from '../components/layout';
 import { Button, Status, Pill, Chips, Avatar, KV, Empty, label, Switch } from '../components/ui';
@@ -65,10 +65,10 @@ export function AlertsView({ machineId }: { machineId?: number }) {
       rowMenu={a => [
         { label: 'Open details', icon: <ExternalLink size={16} />, run: () => setOpenQ(String(a.id)) },
         { label: 'Acknowledge', icon: <Check size={16} />, disabled: a.status !== 'open', run: () => ack([a.id]) },
-        { label: 'Assign…', icon: <UserPlus size={16} />, disabled: a.status === 'resolved', run: () => setAssignFor([a.id]) },
+        { label: 'Assign…', icon: <UserPlus size={16} />, disabled: a.status === 'resolved' || !can('users.view'), run: () => setAssignFor([a.id]) },
         { label: 'Resolve…', icon: <CheckCheck size={16} />, disabled: a.status === 'resolved', run: () => resolve([a.id]) },
       ]}
-      bulk={(sel, clear) => <><button type="button" className="btn btn--sm" onClick={() => ack(sel.filter(a => a.status === 'open').map(a => a.id)).then(clear)}><Check size={15} />Acknowledge</button><button type="button" className="btn btn--sm" onClick={() => setAssignFor(sel.map(a => a.id))}><UserPlus size={15} />Assign</button><button type="button" className="btn btn--sm" onClick={() => resolve(sel.filter(a => a.status !== 'resolved').map(a => a.id)).then(clear)}><CheckCheck size={15} />Resolve</button></>}
+      bulk={(sel, clear) => <><button type="button" className="btn btn--sm" onClick={() => ack(sel.filter(a => a.status === 'open').map(a => a.id)).then(clear)}><Check size={15} />Acknowledge</button>{can('users.view') && <button type="button" className="btn btn--sm" onClick={() => setAssignFor(sel.map(a => a.id))}><UserPlus size={15} />Assign</button>}<button type="button" className="btn btn--sm" onClick={() => resolve(sel.filter(a => a.status !== 'resolved').map(a => a.id)).then(clear)}><CheckCheck size={15} />Resolve</button></>}
       empty={<Empty icon={<CheckCheck size={22} />} title={tab === 'open' ? 'No open alerts' : 'No alerts match'} text={tab === 'open' ? 'Everything is running normally.' : 'Try changing the filters.'} />} />
     <AlertDrawer a={openAlert} onClose={() => setOpenQ('')} onResolve={id => resolve([id])} onAck={id => ack([id])} onAssign={id => setAssignFor([id])} go={go} />
     <AssignModal ids={assignFor} onClose={() => setAssignFor(null)} />
@@ -99,7 +99,7 @@ function AlertDrawer({ a, onClose, onResolve, onAck, onAssign, go }: { a: Alert 
   if (x.alert_type === 'expiry_near') suggest.push({ label: 'Open expiring stock', icon: <PackageX size={16} />, run: () => go('/inventory/stock?tab=expiring') });
   const steps: [string, string | null, string][] = [['First seen', x.first_seen, 'Alert raised'], ['Last seen', x.last_seen, `${x.occurrence_count} occurrence${x.occurrence_count > 1 ? 's' : ''} (deduplicated by ${x.dedupe_key})`], ['Acknowledged', x.acknowledged_at, L.user(x.acknowledged_by)?.full_name ?? ''], ['Resolved', x.resolved_at, x.resolution_note ?? '']];
   return <Drawer open={!!a} onClose={onClose} title={x.title} sub={<span className="row" style={{ gap: 6 }}><Pill tone={SEV_TONE[x.severity]}>{label(x.severity)}</Pill>{label(x.alert_type)} · <Status s={x.status} /></span>}
-    foot={<>{x.status === 'open' && <Button icon={<Check size={16} />} onClick={() => onAck(x.id)}>Acknowledge</Button>}{x.status !== 'resolved' && <><Button icon={<UserPlus size={16} />} onClick={() => onAssign(x.id)}>Assign</Button><Button variant="primary" icon={<CheckCheck size={16} />} onClick={() => onResolve(x.id)}>Resolve</Button></>}</>}>
+    foot={<>{x.status === 'open' && <Button icon={<Check size={16} />} onClick={() => onAck(x.id)}>Acknowledge</Button>}{x.status !== 'resolved' && <>{can('users.view') && <Button icon={<UserPlus size={16} />} onClick={() => onAssign(x.id)}>Assign</Button>}<Button variant="primary" icon={<CheckCheck size={16} />} onClick={() => onResolve(x.id)}>Resolve</Button></>}</>}>
     <div className="stack">
       <p>{x.details}</p>
       <KV rows={[['Machine', m ? <Link to={`/machines/${m.machine_code}/overview`}>{m.machine_code} · {m.name}</Link> : '—'], ['Slot', s ? `${s.slot_code} · ${L.product(s.product_id)?.name ?? 'empty'} · ${s.consecutive_failures} failures` : '—'], ['Order', x.order_id ? <Link to={`/sales/orders?q=${L.order(x.order_id).order_no}`}>{L.order(x.order_id).order_no}</Link> : '—'], ['Warehouse', x.warehouse_id ? L.warehouse(x.warehouse_id).name : m ? L.warehouse(m.warehouse_id).name : '—'], ['Assigned to', L.user(x.assigned_to)?.full_name ?? 'Nobody']]} />

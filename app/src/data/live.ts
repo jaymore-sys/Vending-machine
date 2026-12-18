@@ -60,7 +60,7 @@ export function machineExtras(mid: number, fresh = false): Promise<void> {
   let p = extras.get(mid);
   if (!p) {
     const may = (x: Promise<J[]>) => x.catch((e: unknown) => { if (e instanceof ApiError && (e.code === 'forbidden' || e.code === 'not_found')) return [] as J[]; throw e; });
-    p = Promise.all([A(`/machines/${mid}/pairing`), list(`/machines/${mid}/config/versions`), list(`/machines/${mid}/commands`), list(`/machines/${mid}/status-history`), may(list(`/machines/${mid}/service-codes`)), may(list(`/machines/${mid}/service-sessions`))]).then(([pairing, versions, commands, history, codes, sessions]) => {
+    p = Promise.all([A(`/machines/${mid}/pairing`), list(`/machines/${mid}/config/versions`), list(`/machines/${mid}/commands`), list(`/machines/${mid}/status-history`), (allowed('machines.service_codes') ? may(list(`/machines/${mid}/service-codes`)) : Promise.resolve([] as J[])), may(list(`/machines/${mid}/service-sessions`))]).then(([pairing, versions, commands, history, codes, sessions]) => {
       db.devices = [...without(db.devices, mid), ...(pairing.device ? [{ ...pairing.device, machine_id: mid, status: 'active', revoked_at: null }] : [])];
       const pin = pairing.pending_pin, cached = pinCache.get(mid);
       db.pairing_codes = [...without(db.pairing_codes, mid), ...(pin ? [{ id: mid, machine_id: mid, code: cached && cached.expires_at === pin.expires_at ? cached.code : '', created_by: 0, created_at: pin.created_at, expires_at: pin.expires_at, used_at: null, failed_attempts: 0, status: 'active' as const }] : [])];
@@ -146,6 +146,8 @@ const LOADERS: Record<string, (need: Need) => Promise<void>> = {
 export type LiveKey = 'roles' | 'users' | 'warehouses' | 'locations' | 'groups' | 'models' | 'machines' | 'brands' | 'categories' | 'products' | 'stock' | 'refills' | 'sales' | 'alerts';
 const ALL_KEYS: LiveKey[] = ['roles', 'users', 'warehouses', 'locations', 'groups', 'models', 'machines', 'brands', 'categories', 'products', 'stock', 'refills', 'sales', 'alerts'];
 const loaded = new Set<LiveKey>();
+let perms = new Set<string>();
+const allowed = (p: string) => !perms.size || perms.has(p);
 
 export let lastLoadError: string | null = null;
 /** Runs the loaders for `keys` in parallel; a loader that needs another collection waits for it (and loads it once if it
@@ -164,7 +166,11 @@ let readyP: Promise<void> = Promise.resolve();
 /** Screens wait for this before reading the store (useData), so they show their loading state until the data is in. */
 export const liveReady = () => readyP;
 /** Fill the store from the database after sign-in, in the background. Never throws; problems are in lastLoadError. */
-export function loadAll() { loaded.clear(); readyP = run(ALL_KEYS).then(bump); return readyP; }
+/** `permissions` from the signed-in user: collections the role can't view are not requested (no 403s). */
+export function loadAll(permissions: string[] = []) {
+  perms = new Set(permissions); loaded.clear();
+  readyP = run(ALL_KEYS.filter(k => (k !== 'users' && k !== 'roles') || allowed('users.view'))).then(bump); return readyP;
+}
 /** Until the admin WebSocket (Part 5) arrives: re-read alerts, machine status and sales every minute while the tab is visible
  *  (the API doc asks for 30–60 s). ponytail: 2 calls per machine each minute; switch to the WebSocket when it is published. */
 let pollTimer = 0;

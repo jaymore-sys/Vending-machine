@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Plus, Pencil, Boxes, MapPin, LayoutGrid, Activity as ActIcon, Cpu, Upload } from 'lucide-react';
 import { useData, useAction, useApp } from '../state/app';
-import { listMachineActivity, listMachines, saveGroup, saveModel, all, L, machineScope, type Activity, type MachineRow } from '../data/api';
+import { listMachineActivity, listMachines, saveGroup, saveModel, all, can, L, machineScope, type Activity, type MachineRow } from '../data/api';
 import type { MachineGroup, MachineModel, LayoutSlot, Location } from '../data/types';
 import { PageHeader, FilterBar, Card, useGo, Link, useQueryState } from '../components/layout';
 import { Button, Status, Pill, Empty, KV, Segmented, Switch, Stepper, IconButton, LiveDot, label, SkelCard } from '../components/ui';
@@ -84,18 +84,18 @@ export function Locations() {
   const at = (l: Location) => (data ?? []).filter(m => m.location_id === l.id);
   const worst = (ms: MachineRow[]) => ms.some(m => m.status === 'out_of_service' || (m.status === 'active' && m.connectivity === 'offline')) ? 'bad' : ms.some(m => m.status === 'maintenance' || m.alerts) ? 'warn' : ms.length ? 'good' : 'muted';
   return <>
-    <PageHeader title="Locations" sub="Sites where machines are installed" actions={<Button variant="primary" icon={<Plus size={17} />} onClick={() => setEdit('new')}>Add location</Button>} />
+    <PageHeader title="Locations" sub="Sites where machines are installed" actions={can('machines.edit') && <Button variant="primary" icon={<Plus size={17} />} onClick={() => setEdit('new')}>Add location</Button>} />
     <div className="grid g-2-1">
       <Card title="Map" sub="Click a pin to open the site">{data ? <IndiaMap height={460} pins={all.locations().map(l => ({ id: l.id, lat: l.latitude, lon: l.longitude, label: `${l.name} · ${plural(at(l).length, 'machines')}`, tone: worst(at(l)) as 'good' }))} onPin={p => setOpen(all.locations().find(l => l.id === +String(p.id).split(',')[0]) ?? null)} /> : <div className="skel" style={{ height: 460 }} />}</Card>
       <Card title="Sites" tools={<SearchInput value={q} onChange={setQ} placeholder="Search" />}><div className="stack-sm" style={{ maxHeight: 460, overflow: 'auto' }}>{locs.map(l => <button key={l.id} type="button" className="notice" onClick={() => setOpen(l)}><span className={`notice__ico tone--${worst(at(l)) === 'muted' ? 'plain' : worst(at(l))}`}><MapPin size={16} /></span><span className="cell__text grow"><b>{l.name}</b><small>{label(l.location_type)} · {l.city} · {at(l).length} machines</small></span>{l.status === 'inactive' && <Pill>Inactive</Pill>}</button>)}</div></Card>
     </div>
-    <Card flush className="mt"><DataTable id="locations" rows={locs} rowKey={l => l.id} onRowClick={setOpen} rowMenu={l => [{ label: 'Edit', icon: <Pencil size={16} />, run: () => setEdit(l) }]} cols={[
+    <Card flush className="mt"><DataTable id="locations" rows={locs} rowKey={l => l.id} onRowClick={setOpen} rowMenu={l => [{ label: 'Edit', icon: <Pencil size={16} />, disabled: !can('machines.edit'), run: () => setEdit(l) }]} cols={[
       { key: 'n', label: 'Name', render: l => <b>{l.name}</b>, sort: l => l.name, optional: false }, { key: 't', label: 'Type', render: l => label(l.location_type), sort: l => l.location_type },
       { key: 'c', label: 'City', render: l => `${l.city}, ${l.state}`, sort: l => l.city }, { key: 'ct', label: 'Contact', render: l => <span className="cell__text"><b style={{ fontWeight: 500 }}>{l.contact_name}</b><small>{l.contact_phone}</small></span>, hideMobile: true },
       { key: 'm', label: 'Machines', render: l => at(l).length, num: true, sort: l => at(l).length }, { key: 's', label: 'Status', render: l => <Status s={l.status} /> },
     ]} /></Card>
     <LocationModal open={!!edit} edit={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />
-    <Drawer open={!!open} onClose={() => setOpen(null)} title={open?.name ?? ''} sub={open && `${label(open.location_type)} · ${open.city}`} foot={open && <Button icon={<Pencil size={16} />} onClick={() => { setEdit(open); setOpen(null); }}>Edit location</Button>}>
+    <Drawer open={!!open} onClose={() => setOpen(null)} title={open?.name ?? ''} sub={open && `${label(open.location_type)} · ${open.city}`} foot={open && can('machines.edit') && <Button icon={<Pencil size={16} />} onClick={() => { setEdit(open); setOpen(null); }}>Edit location</Button>}>
       {open && <div className="stack"><KV rows={[['Address', `${open.address}, ${open.city}, ${open.state} ${open.pincode}`], ['Coordinates', open.latitude != null && open.longitude != null ? `${open.latitude.toFixed(4)}, ${open.longitude.toFixed(4)}` : 'Not set'], ['Contact', `${open.contact_name} · ${open.contact_phone}`], ['Email', open.contact_email || '—'], ['Status', <Status s={open.status} />]]} /><b>Machines at this site</b>{at(open).map(m => <button key={m.id} type="button" className="notice" onClick={() => go(`/machines/${m.machine_code}/overview`)}><Cpu size={16} /><span className="cell__text grow"><b>{m.machine_code} · {m.name}</b><small>{label(m.connectivity)} · {inr(m.sales24, false)} today</small></span><Status s={m.status} /></button>)}{!at(open).length && <Empty title="No machines here" />}</div>}
     </Drawer>
   </>;

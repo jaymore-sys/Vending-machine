@@ -32,7 +32,7 @@ const AppCtx = createContext<Ctx>(null as unknown as Ctx);
 // Page load: one refresh with the httpOnly cookie decides between the app and the login page (shared across StrictMode's double mount).
 let restoring: Promise<auth.AuthUser | null> | null = null;
 // …and, when signed in, start filling the store from the database (screens wait for it through useData).
-const restoreSession = () => (restoring ??= auth.refresh().then(u => { void loadAll(); return u; }, () => null));
+const restoreSession = () => (restoring ??= auth.refresh().then(u => { void loadAll(u.permissions); return u; }, () => null));
 export const useApp = () => useContext(AppCtx);
 
 export function AppProvider({ children }: { children: ReactNode }) {
@@ -56,7 +56,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // alerts, machine status and sales refresh every minute until the API's live-updates channel exists
   useEffect(() => { if (!user) return; startPolling(); return stopPolling; }, [user?.id]);
   const signIn = useCallback(async (email: string, password: string) => {
-    const u = await auth.login(email, password); void loadAll(); restoring = Promise.resolve(u);
+    const u = await auth.login(email, password); void loadAll(u.permissions); restoring = Promise.resolve(u);
     return { user: toSessionUser(u), commit: () => { sessionStorage.removeItem('vt24:wh'); session.warehouseId = null; setWh(null); apply(u); } };
   }, [apply]);
   const signOut = useCallback(async () => { try { await auth.logout(); } catch { /* the local session ends anyway */ } restoring = Promise.resolve(null); sessionStorage.removeItem('vt24:wh'); apply(null); }, [apply]);
