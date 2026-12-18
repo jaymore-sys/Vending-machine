@@ -1,5 +1,5 @@
 // Forms (MASTER_COMPONENTS §3): fields, money input, combobox, date range picker with presets, tags, image upload, wizard steps, useForm.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type InputHTMLAttributes, type MouseEvent as RMouseEvent, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { Search, X, ChevronDown, Calendar, ImagePlus, Star, Trash2, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Popover } from './overlays';
 import { Button, Checkbox } from './ui';
@@ -8,10 +8,18 @@ import { TODAY, MS } from '../data/db';
 const DAY = MS.DAY;
 import type { Range } from '../data/api';
 
+/** A click on a field's label text or empty space makes the browser "click" the first control inside the label. That is right for
+ *  one input or one dropdown, but wrong when the first control is one of several buttons (stepper −, first segmented option):
+ *  those label clicks do nothing instead. Clicks on a control itself are untouched. */
+function labelClick(e: RMouseEvent<HTMLLabelElement>) {
+  if ((e.target as Element).closest('button, input, select, textarea, a')) return;
+  const ctrls = e.currentTarget.querySelectorAll('button, input, select, textarea');
+  if (ctrls.length > 1 && ctrls[0].tagName === 'BUTTON') e.preventDefault();
+}
 export function Field({ label, required, hint, error, children, full }: { label: ReactNode; required?: boolean; hint?: ReactNode; error?: string | null; children: ReactNode; full?: boolean }) {
   const ref = useRef<HTMLLabelElement>(null);
   useEffect(() => { if (error && ref.current && !reduced()) gsap.fromTo(ref.current.querySelector('.field__error'), { opacity: 0, y: -4 }, { opacity: 1, y: 0, duration: 0.25 }); }, [error]);
-  return <label ref={ref} className={`field${full ? ' form__full' : ''}`}><span className="field__label">{label}{required && <i> *</i>}</span>{children}{error ? <span className="field__error">{error}</span> : hint ? <span className="field__hint">{hint}</span> : null}</label>;
+  return <label ref={ref} className={`field${full ? ' form__full' : ''}`} onClick={labelClick}><span className="field__label">{label}{required && <i> *</i>}</span>{children}{error ? <span className="field__error">{error}</span> : hint ? <span className="field__hint">{hint}</span> : null}</label>;
 }
 export const Input = ({ invalid, className = '', ...p }: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }) => <input className={`input ${className}`} aria-invalid={invalid || undefined} {...p} />;
 export const Select = ({ invalid, className = '', children, ...p }: SelectHTMLAttributes<HTMLSelectElement> & { invalid?: boolean }) => <select className={`select ${className}`} aria-invalid={invalid || undefined} {...p}>{children}</select>;
