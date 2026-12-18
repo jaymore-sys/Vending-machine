@@ -84,3 +84,6 @@
   - Admin can't add machines, products, users, stock or refill tasks, or start refunds; Valencia's team does those for the client.
   - Fixed for this role: "Issue code" needs `machines.service_codes` (was `machines.command`, so the API refused it); "Add location" / Edit hidden without `machines.edit`; alert Assign hidden without `users.view`; the users, roles and service-code lists are no longer requested when the role can't view them (no 403s).
   - QA (real API): 8/8 — client and Administrator, no refused calls, no page errors.
+- **18 Dec 2026** — Slot editor: the Capacity stepper was shorter than the Selling price box beside it and didn't fill its column. Number steppers inside form fields now match input height and width (slot editor, model editor, "How many" machines). Checked at 1440 and 390.
+  - Plan for production items 1–4 (paging, demo cleanup, failure handling, security headers) written in `docs/plan/PRODUCTION_READINESS.md`; items 1–2 to be done with Part 9.
+  - Requirement documents confirm the client model: Admin = "client who rents machines, sees only machines assigned to them" (schema, roles); the product catalogue is the company's and shared, so one catalogue for all clients is as designed.
