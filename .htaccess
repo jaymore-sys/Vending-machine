@@ -30,3 +30,13 @@ AddType model/gltf-binary .glb
     Header set Cache-Control "public, max-age=604800"
   </FilesMatch>
 </IfModule>
+
+# Security headers (docs/plan/PRODUCTION_READINESS.md item 4). The script hash is written by `npm run site` (app/scripts/csp-hash.mjs).
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000"
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-XhGW5sPmq0LR4DF/KGnKR3hzN8oHfioL74jXmnNXlh8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.vendtech24.com; font-src 'self' data:; connect-src 'self' https://api.vendtech24.com wss://api.vendtech24.com blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+  Header always set X-Frame-Options "DENY"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+</IfModule>
